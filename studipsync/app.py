@@ -27,15 +27,15 @@ from .task_scheduler import create_daily_task, daily_task_is_enabled, delete_dai
 APP_NAME = "Stud.IPSync"
 APP_VERSION = __version__
 COLORS = {
-    "background": "#f7f8f5",
+    "background": "#f5f8f5",
     "surface": "#ffffff",
-    "ink": "#172019",
-    "muted": "#68736b",
-    "line": "#dfe5df",
-    "green": "#2f6b4f",
-    "green_dark": "#1f513a",
-    "green_light": "#e3eee5",
-    "log": "#f2f5f1",
+    "ink": "#18231c",
+    "muted": "#66736a",
+    "line": "#e1e7e2",
+    "green": "#18835a",
+    "green_dark": "#126646",
+    "green_light": "#e3f1e8",
+    "log": "#f7f9f7",
     "red_light": "#fde3e3",
     "red": "#a52a2a",
     "red_hover": "#f8caca",
@@ -48,6 +48,7 @@ def drive_folder_label(folder_id, folder_name):
         return "Noch kein Ordner ausgewählt"
     if folder_name and folder_name.strip():
         return folder_name.strip()
+    return "Ordnerauswahl erneut erforderlich"
 
 
 def studip_login_error(error):
@@ -67,7 +68,6 @@ def studip_login_error(error):
     if isinstance(error, requests.RequestException):
         return f"Verbindungsfehler bei der Anmeldung: {error}"
     return "Stud.IP lieferte keine gültige Anmeldebestätigung. Bitte später erneut versuchen."
-    return "Ordnerauswahl erneut erforderlich"
 
 
 def runtime_command():
@@ -160,8 +160,8 @@ class StudIPSyncApp(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title(f"{APP_NAME} v{APP_VERSION}")
-        self.geometry("800x680")
-        self.minsize(720, 560)
+        self.geometry("1040x760")
+        self.minsize(760, 600)
         self.resizable(True, True)
         self.configure(fg_color=COLORS["background"])
         self._set_window_icon()
@@ -225,8 +225,8 @@ class StudIPSyncApp(ctk.CTk):
         work_height = work_bottom - work_top
         max_width = max(1, work_width)
         max_height = max(1, work_height)
-        min_width = min(720, max_width)
-        min_height = min(560, max_height)
+        min_width = min(760, max_width)
+        min_height = min(600, max_height)
         target.minsize(min_width, min_height)
         target.maxsize(max_width, max_height)
 
@@ -278,74 +278,36 @@ class StudIPSyncApp(ctk.CTk):
         self.grid_rowconfigure(0, weight=1)
         self.content = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
         self.content.grid(row=0, column=0, sticky="nsew")
-        self.content.grid_columnconfigure(0, weight=1)
-        self.content.grid_rowconfigure(2, weight=1)
+        self.content.grid_columnconfigure(1, weight=1)
+        self.content.grid_rowconfigure(0, weight=1)
 
-        header = ctk.CTkFrame(self.content, fg_color="transparent", height=74)
-        header.grid(row=0, column=0, sticky="ew", padx=32, pady=(16, 8))
-        header.grid_columnconfigure((0, 1, 2), weight=1)
-        logo_path = Path(getattr(sys, "_MEIPASS", PROJECT_DIR)) / "assets" / "icon-64.png"
-        self.logo_image = ctk.CTkImage(light_image=Image.open(logo_path), size=(34, 34))
-        brand = ctk.CTkFrame(header, fg_color="transparent")
-        brand.grid(row=0, column=1, sticky="n", pady=(4, 0))
-        ctk.CTkLabel(
-            brand,
-            text="",
-            image=self.logo_image,
-            width=34,
-            height=34,
-        ).pack(side="left", padx=(0, 8))
-        ctk.CTkLabel(
-            brand,
-            text="Stud.IPSync",
-            font=ctk.CTkFont(size=18, weight="bold"),
-            text_color=COLORS["ink"],
-        ).pack(side="left")
-        ctk.CTkLabel(
-            header,
-            text="Stud.IP  →  Google Drive",
-            font=ctk.CTkFont(size=12),
-            text_color=COLORS["muted"],
-        ).grid(row=1, column=0, columnspan=3, pady=(1, 0))
-
-        navigation = ctk.CTkFrame(
-            self.content,
-            fg_color=COLORS["green_light"],
-            corner_radius=10,
-            height=42,
-        )
-        navigation.grid(row=1, column=0, sticky="ew", padx=32, pady=(0, 20))
-        navigation.grid_columnconfigure((0, 1, 2), weight=1, uniform="navigation")
+        sidebar = ctk.CTkFrame(self.content, fg_color=COLORS["surface"], corner_radius=0, width=230)
+        sidebar.grid(row=0, column=0, sticky="nsw", padx=(0, 1))
+        sidebar.grid_propagate(False)
+        ctk.CTkLabel(sidebar, text="Stud.IPSync", text_color=COLORS["ink"],
+                     font=ctk.CTkFont(size=22, weight="bold")).grid(
+            row=0, column=0, sticky="w", padx=24, pady=(38, 8))
+        ctk.CTkLabel(sidebar, text=f"Version {APP_VERSION}", text_color=COLORS["muted"],
+                     font=ctk.CTkFont(size=12)).grid(row=1, column=0, sticky="w", padx=24, pady=(0, 28))
         self.page_buttons = {}
-        for column, (page, label) in enumerate(
-            (
-                ("overview", "Übersicht"),
-                ("account", "Konto & Verbindung"),
-                ("files", "Neue Dateien"),
-            )
-        ):
+        for row, (page, label) in enumerate((("overview", "Übersicht"), ("account", "Konto & Verbindung"), ("files", "Neue Dateien")), start=2):
             button = ctk.CTkButton(
-                navigation,
-                text=label,
-                height=34,
-                corner_radius=8,
-                fg_color=COLORS["surface"],
-                hover_color="#d4e5d7",
-                text_color=COLORS["green_dark"],
-                font=ctk.CTkFont(size=12, weight="bold"),
+                sidebar, text=label, anchor="w", height=46, corner_radius=24,
+                fg_color="transparent", hover_color=COLORS["green_light"],
+                text_color=COLORS["ink"], font=ctk.CTkFont(size=14),
                 command=lambda selected_page=page: self._show_page(selected_page),
             )
-            button.grid(row=0, column=column, sticky="ew", padx=4, pady=4)
+            button.grid(row=row, column=0, sticky="ew", padx=16, pady=4)
             self.page_buttons[page] = button
+        sidebar.grid_columnconfigure(0, weight=1)
 
         self.pages = {}
         for page in ("overview", "account", "files"):
             frame = ctk.CTkFrame(self.content, fg_color="transparent", corner_radius=0)
-            frame.grid(row=2, column=0, sticky="nsew", padx=32, pady=(0, 20))
+            frame.grid(row=0, column=1, sticky="nsew", padx=(48, 48), pady=(48, 30))
             frame.grid_columnconfigure(0, weight=1)
             self.pages[page] = frame
             frame.grid_remove()
-
         overview = self.pages["overview"]
         ctk.CTkLabel(
             overview,
@@ -605,8 +567,10 @@ class StudIPSyncApp(ctk.CTk):
         self.pages[page].grid()
         for page_name, button in self.page_buttons.items():
             button.configure(
-                fg_color=COLORS["surface"] if page_name == page else "transparent",
-                text_color=COLORS["green_dark"] if page_name == page else COLORS["muted"],
+                fg_color=COLORS["green"] if page_name == page else "transparent",
+                hover_color=COLORS["green_light"],
+                text_color="white" if page_name == page else COLORS["ink"],
+                font=ctk.CTkFont(size=14, weight="bold" if page_name == page else "normal"),
             )
         if page == "files":
             self._render_new_files()
