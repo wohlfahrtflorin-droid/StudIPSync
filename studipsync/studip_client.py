@@ -154,6 +154,10 @@ class StudIPClient:
             file_ref["meta"]["download-url"],
             BASE_URL,
         )
-        response = self.session.get(download_url, timeout=60)
+        response = self.session.get(
+            download_url,
+            headers={"Accept": "*/*"},
+            timeout=60,
+        )
         response.raise_for_status()
         return response.content
