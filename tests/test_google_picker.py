@@ -2,11 +2,30 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+import requests
 
 from dotenv import dotenv_values
 
-from studipsync.app import drive_folder_label, save_configuration
+from studipsync.app import drive_folder_label, save_configuration, studip_login_error
 from studipsync.drive_client import parse_picker_callback
+
+
+class StudipLoginErrorTests(unittest.TestCase):
+    def test_identifies_rejected_credentials(self):
+        response = requests.Response()
+        response.status_code = 401
+        error = requests.HTTPError(response=response)
+        self.assertIn("Kennung und Passwort", studip_login_error(error))
+
+    def test_http_error_without_response_is_safe(self):
+        self.assertIn("ohne Statuscode", studip_login_error(requests.HTTPError()))
+
+    def test_distinguishes_timeout_and_connection_failure(self):
+        self.assertIn("Zeitüberschreitung", studip_login_error(requests.Timeout()))
+        self.assertIn("nicht erreichbar", studip_login_error(requests.ConnectionError()))
+
+    def test_reports_malformed_response(self):
+        self.assertIn("gültige Anmeldebestätigung", studip_login_error(ValueError()))
 
 
 class PickerCallbackTests(unittest.TestCase):

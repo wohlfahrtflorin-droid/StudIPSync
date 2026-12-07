@@ -11,9 +11,6 @@ import time
 
 import requests
 
-from .sync_paths import absolute_studip_url
-
-
 BASE_URL = "https://studip.uni-halle.de"
 API_URL = f"{BASE_URL}/jsonapi.php/v1"
 TARGET_SEMESTER = "WiSe 2026/27"
@@ -150,14 +147,23 @@ class StudIPClient:
 
     def download_file(self, file_ref):
         """Lädt den Inhalt einer Stud.IP-Datei als Bytes herunter."""
-        download_url = absolute_studip_url(
-            file_ref["meta"]["download-url"],
-            BASE_URL,
-        )
+        download_url = f"{API_URL}/file-refs/{file_ref['id']}/content"
         response = self.session.get(
             download_url,
             headers={"Accept": "*/*"},
             timeout=60,
         )
         response.raise_for_status()
-        return response.content
+        content = response.content
+        # Stud.IP may redirect expired/invalid sessions to its HTML login page
+        # with HTTP 200. Never let that page be saved under the original name.
+        attributes = file_ref.get("attributes", {})
+        is_pdf = (
+            "pdf" in attributes.get("mime-type", "").lower()
+            or attributes.get("name", "").lower().endswith(".pdf")
+        )
+        if content.lstrip().lower().startswith((b"<!doctype html", b"<html")):
+            raise ValueError("Stud.IP lieferte eine HTML-Seite statt einer Datei (Login erforderlich?).")
+        if is_pdf and b"%PDF-" not in content[:1024]:
+            raise ValueError("Stud.IP-Antwort ist keine gültige PDF-Datei.")
+        return content

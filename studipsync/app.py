@@ -14,11 +14,13 @@ import customtkinter as ctk
 from dotenv import dotenv_values, set_key
 from PIL import Image
 from tkinter import BooleanVar, messagebox
+import requests
 
 from . import __version__
 from .app_paths import PROJECT_DIR, bundled_credentials_path, clear_user_data, data_dir
 from .drive_client import pick_drive_folder
 from .sync import synchronize
+from .studip_client import StudIPClient
 from .task_scheduler import create_daily_task, daily_task_is_enabled, delete_daily_task
 
 
@@ -46,6 +48,25 @@ def drive_folder_label(folder_id, folder_name):
         return "Noch kein Ordner ausgewählt"
     if folder_name and folder_name.strip():
         return folder_name.strip()
+
+
+def studip_login_error(error):
+    """Turn common Stud.IP authentication and connectivity errors into guidance."""
+    if isinstance(error, requests.HTTPError):
+        response = error.response
+        status = response.status_code if response is not None else None
+        if status in (401, 403):
+            return "Stud.IP hat die Anmeldung abgelehnt. Bitte Kennung und Passwort prüfen."
+        if status is not None:
+            return f"Stud.IP antwortete mit HTTP {status}. Bitte später erneut versuchen."
+        return "Stud.IP konnte die Anmeldung nicht bestätigen (HTTP-Fehler ohne Statuscode)."
+    if isinstance(error, requests.Timeout):
+        return "Zeitüberschreitung beim Verbindungsversuch zu Stud.IP. Bitte Internetverbindung prüfen und erneut versuchen."
+    if isinstance(error, requests.ConnectionError):
+        return "Stud.IP ist momentan nicht erreichbar. Bitte Internetverbindung prüfen und erneut versuchen."
+    if isinstance(error, requests.RequestException):
+        return f"Verbindungsfehler bei der Anmeldung: {error}"
+    return "Stud.IP lieferte keine gültige Anmeldebestätigung. Bitte später erneut versuchen."
     return "Ordnerauswahl erneut erforderlich"
 
 
@@ -521,6 +542,11 @@ class StudIPSyncApp(ctk.CTk):
         self.setup_save_button.grid(
             row=4, column=1, sticky="e", padx=(8, 18), pady=(0, 16)
         )
+        self.setup_check_button = ctk.CTkButton(
+            account_card, text="Stud.IP-Anmeldung prüfen", height=36,
+            command=self._check_studip_login,
+        )
+        self.setup_check_button.grid(row=4, column=0, sticky="w", padx=18, pady=(0, 16))
         self.clear_data_button = ctk.CTkButton(
             account,
             text="App-Daten löschen",
@@ -743,6 +769,33 @@ class StudIPSyncApp(ctk.CTk):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _check_studip_login(self):
+        username = self.setup_username_entry.get().strip()
+        password = self.setup_password_entry.get()
+        if not username or not password:
+            messagebox.showerror(
+                "Stud.IP-Anmeldung", "Bitte Kennung und Passwort eintragen.", parent=self
+            )
+            return
+        self.setup_check_button.configure(state="disabled", text="Prüfe Anmeldung …")
+
+        def worker():
+            try:
+                StudIPClient(username, password).current_user()
+            except Exception as error:
+                title, message = "Stud.IP-Anmeldung fehlgeschlagen", studip_login_error(error)
+            else:
+                title, message = "Stud.IP-Anmeldung erfolgreich", "Die Anmeldung bei Stud.IP war erfolgreich."
+            self.after(0, lambda: self._show_login_check_result(title, message))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_login_check_result(self, title, message):
+        self.setup_check_button.configure(state="normal", text="Stud.IP-Anmeldung prüfen")
+        if title.endswith("erfolgreich"):
+            messagebox.showinfo(title, message, parent=self)
+        else:
+            messagebox.showerror(title, message, parent=self)
     def _setup_folder_result(self, folder_id, folder_name, error):
         self.setup_connect_button.configure(state="normal", text="Google Drive auswählen")
         if error:
@@ -777,6 +830,13 @@ class StudIPSyncApp(ctk.CTk):
             return
         username = self.setup_username_entry.get().strip()
         password = self.setup_password_entry.get()
+        try:
+            StudIPClient(username, password).current_user()
+        except Exception as error:
+            messagebox.showerror(
+                "Stud.IP-Anmeldung fehlgeschlagen", studip_login_error(error), parent=self
+            )
+            return
         try:
             save_configuration(
                 username,
