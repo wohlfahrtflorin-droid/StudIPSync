@@ -16,7 +16,6 @@ from PIL import Image
 from tkinter import BooleanVar, messagebox
 import requests
 
-from . import __version__
 from .app_paths import PROJECT_DIR, bundled_credentials_path, clear_user_data, data_dir
 from .drive_client import pick_drive_folder
 from .sync import synchronize
@@ -25,17 +24,17 @@ from .task_scheduler import create_daily_task, daily_task_is_enabled, delete_dai
 
 
 APP_NAME = "Stud.IPSync"
-APP_VERSION = __version__
 COLORS = {
-    "background": "#f5f8f5",
+    "background": "#f8f9f8",
     "surface": "#ffffff",
-    "ink": "#18231c",
-    "muted": "#66736a",
-    "line": "#e1e7e2",
-    "green": "#18835a",
-    "green_dark": "#126646",
-    "green_light": "#e3f1e8",
-    "log": "#f7f9f7",
+    "ink": "#202622",
+    "muted": "#657069",
+    "line": "#dee4df",
+    "input_border": "#b8c4bc",
+    "green": "#2f6b4f",
+    "green_dark": "#1f513a",
+    "green_light": "#e9f1ec",
+    "log": "#f8f9f8",
     "red_light": "#fde3e3",
     "red": "#a52a2a",
     "red_hover": "#f8caca",
@@ -49,6 +48,16 @@ def drive_folder_label(folder_id, folder_name):
     if folder_name and folder_name.strip():
         return folder_name.strip()
     return "Ordnerauswahl erneut erforderlich"
+
+
+def asset_path(name):
+    """Return a bundled asset path for source and packaged runs."""
+    base = Path(getattr(sys, "_MEIPASS", PROJECT_DIR))
+    return base / "assets" / name
+
+
+def ui_asset_path(name):
+    return asset_path(Path("ui") / name)
 
 
 def studip_login_error(error):
@@ -159,8 +168,8 @@ class StudIPSyncApp(ctk.CTk):
 
     def __init__(self):
         super().__init__()
-        self.title(f"{APP_NAME} v{APP_VERSION}")
-        self.geometry("1040x760")
+        self.title(APP_NAME)
+        self.geometry("800x624")
         self.minsize(760, 600)
         self.resizable(True, True)
         self.configure(fg_color=COLORS["background"])
@@ -170,6 +179,8 @@ class StudIPSyncApp(ctk.CTk):
         self.bind("<Escape>", self._exit_fullscreen)
         self.event_queue = queue.Queue()
         self.is_syncing = False
+        self.sidebar_expanded = False
+        self.current_page = "overview"
         self.schedule_enabled = BooleanVar(value=False)
         self.folder_id = ""
         self.folder_name = ""
@@ -273,131 +284,300 @@ class StudIPSyncApp(ctk.CTk):
             return "break"
         return None
 
+    def _load_image(self, path, size):
+        with Image.open(path) as image:
+            return ctk.CTkImage(light_image=image.copy(), size=size)
+
+    def _load_ui_image(self, name, size):
+        return self._load_image(ui_asset_path(name), size)
+
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
-        self.content = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
+        self.content = ctk.CTkFrame(
+            self, fg_color=COLORS["background"], corner_radius=0
+        )
         self.content.grid(row=0, column=0, sticky="nsew")
+        self.content.grid_columnconfigure(0, weight=0)
         self.content.grid_columnconfigure(1, weight=1)
         self.content.grid_rowconfigure(0, weight=1)
 
-        sidebar = ctk.CTkFrame(self.content, fg_color=COLORS["surface"], corner_radius=0, width=230)
-        sidebar.grid(row=0, column=0, sticky="nsw", padx=(0, 1))
-        sidebar.grid_propagate(False)
-        ctk.CTkLabel(sidebar, text="Stud.IPSync", text_color=COLORS["ink"],
-                     font=ctk.CTkFont(size=22, weight="bold")).grid(
-            row=0, column=0, sticky="w", padx=24, pady=(38, 8))
-        ctk.CTkLabel(sidebar, text=f"Version {APP_VERSION}", text_color=COLORS["muted"],
-                     font=ctk.CTkFont(size=12)).grid(row=1, column=0, sticky="w", padx=24, pady=(0, 28))
+        self._nav_images = {
+            "overview": {
+                True: self._load_ui_image("nav-overview-active.png", (44, 44)),
+                False: self._load_ui_image("nav-overview-inactive.png", (44, 44)),
+            },
+            "account": {
+                True: self._load_ui_image("nav-account-active.png", (44, 44)),
+                False: self._load_ui_image("nav-account-inactive.png", (44, 44)),
+            },
+            "files": {
+                True: self._load_ui_image("nav-files-active.png", (44, 44)),
+                False: self._load_ui_image("nav-files-inactive.png", (44, 44)),
+            },
+        }
+        self._brand_image = self._load_image(asset_path("icon-64.png"), (30, 30))
+        self._folder_image = self._load_ui_image("folder-button.png", (44, 44))
+        self._delete_image = self._load_ui_image("delete-button.png", (44, 44))
+
+        self.sidebar = ctk.CTkFrame(
+            self.content, fg_color=COLORS["surface"], corner_radius=0, width=64
+        )
+        self.sidebar.grid(row=0, column=0, sticky="nsw")
+        self.sidebar.grid_propagate(False)
+        self.sidebar.grid_columnconfigure(0, weight=1)
+        self.sidebar.grid_rowconfigure(2, weight=1)
+
+        self.brand_frame = ctk.CTkFrame(
+            self.sidebar,
+            fg_color="transparent",
+            corner_radius=0,
+            width=44,
+            height=60,
+        )
+        self.brand_frame.grid(
+            row=0, column=0, sticky="ew", padx=10, pady=(22, 24)
+        )
+        self.brand_frame.grid_propagate(False)
+        self.brand_frame.grid_columnconfigure(0, weight=0)
+        self.brand_image_label = ctk.CTkLabel(
+            self.brand_frame, text="", image=self._brand_image
+        )
+        self.brand_image_label.grid(row=0, column=0, padx=7)
+        self.brand_copy = ctk.CTkFrame(
+            self.brand_frame, fg_color="transparent", corner_radius=0
+        )
+        self.brand_copy.grid(row=0, column=1, sticky="w")
+        ctk.CTkLabel(
+            self.brand_copy,
+            text=APP_NAME,
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=18, weight="bold"),
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(
+            self.brand_copy,
+            text="Stud.IP → Google Drive",
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Inter", size=10),
+        ).grid(row=1, column=0, sticky="w")
+        self.brand_copy.grid_remove()
+
+        self.navigation = ctk.CTkFrame(
+            self.sidebar, fg_color="transparent", corner_radius=0, width=64
+        )
+        self.navigation.grid(row=1, column=0, sticky="new")
+        self.navigation.grid_propagate(False)
+        self.navigation.grid_columnconfigure(0, weight=1)
+
         self.page_buttons = {}
-        for row, (page, label) in enumerate((("overview", "Übersicht"), ("account", "Konto & Verbindung"), ("files", "Neue Dateien")), start=2):
+        self.nav_rows = {}
+        self.nav_indicators = {}
+        self.page_labels = {
+            "overview": "Übersicht",
+            "account": "Konto & Verbindung",
+            "files": "Neue Dateien",
+        }
+        for row, (page, label) in enumerate(self.page_labels.items()):
+            nav_row = ctk.CTkFrame(
+                self.navigation,
+                fg_color="transparent",
+                corner_radius=0,
+                width=64,
+                height=44,
+            )
+            nav_row.grid(row=row, column=0, sticky="ew", pady=(0, 8))
+            nav_row.grid_propagate(False)
+            nav_row.grid_columnconfigure(1, weight=1)
+            indicator = ctk.CTkFrame(
+                nav_row,
+                fg_color="transparent",
+                corner_radius=0,
+                width=3,
+                height=44,
+            )
+            indicator.grid(row=0, column=0, sticky="nsw")
             button = ctk.CTkButton(
-                sidebar, text=label, anchor="w", height=46, corner_radius=24,
-                fg_color="transparent", hover_color=COLORS["green_light"],
-                text_color=COLORS["ink"], font=ctk.CTkFont(size=14),
+                nav_row,
+                text="",
+                image=self._nav_images[page][False],
+                anchor="center",
+                compound="left",
+                border_spacing=0,
+                width=44,
+                height=44,
+                corner_radius=6,
+                fg_color="transparent",
+                hover_color=COLORS["green_light"],
+                text_color=COLORS["muted"],
+                font=ctk.CTkFont(family="Inter", size=12),
                 command=lambda selected_page=page: self._show_page(selected_page),
             )
-            button.grid(row=row, column=0, sticky="ew", padx=16, pady=4)
+            button.grid(row=0, column=1, sticky="ew", padx=(7, 10))
             self.page_buttons[page] = button
-        sidebar.grid_columnconfigure(0, weight=1)
+            self.nav_rows[page] = nav_row
+            self.nav_indicators[page] = indicator
+
+        self.sidebar_toggle = ctk.CTkButton(
+            self.sidebar,
+            text=">",
+            width=44,
+            height=44,
+            corner_radius=6,
+            fg_color="transparent",
+            hover_color=COLORS["green_light"],
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Inter", size=20),
+            command=self._toggle_sidebar,
+        )
+        self.sidebar_toggle.grid(row=3, column=0, sticky="sw", padx=10, pady=16)
 
         self.pages = {}
         for page in ("overview", "account", "files"):
             frame = ctk.CTkFrame(self.content, fg_color="transparent", corner_radius=0)
-            frame.grid(row=0, column=1, sticky="nsew", padx=(48, 48), pady=(48, 30))
+            frame.grid(row=0, column=1, sticky="nsew", padx=(16, 32), pady=(42, 32))
             frame.grid_columnconfigure(0, weight=1)
             self.pages[page] = frame
             frame.grid_remove()
         overview = self.pages["overview"]
+        overview.grid_rowconfigure(2, weight=1)
+        overview_heading = ctk.CTkFrame(
+            overview, fg_color="transparent", corner_radius=0
+        )
+        overview_heading.grid(row=0, column=0, sticky="ew")
         ctk.CTkLabel(
-            overview,
+            overview_heading,
             text="Synchronisierung",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(size=20, weight="bold"),
+            font=ctk.CTkFont(family="Inter", size=25, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
-            overview,
+            overview_heading,
             text="Neue Kursdateien aus Stud.IP – automatisch in deinem Google Drive.",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(size=12),
-        ).grid(row=1, column=0, sticky="w", pady=(2, 14))
+            font=ctk.CTkFont(family="Inter", size=13),
+        ).grid(row=1, column=0, sticky="w", pady=(8, 0))
 
         actions = ctk.CTkFrame(
             overview,
-            corner_radius=12,
+            corner_radius=14,
             fg_color=COLORS["surface"],
             border_width=1,
             border_color=COLORS["line"],
         )
-        actions.grid(row=2, column=0, sticky="ew")
+        actions.grid(row=1, column=0, sticky="ew", pady=(24, 0))
         actions.grid_columnconfigure(0, weight=1)
-        actions.grid_columnconfigure(1, weight=0)
+        manual_sync = ctk.CTkFrame(
+            actions, fg_color="transparent", corner_radius=0
+        )
+        manual_sync.grid(row=0, column=0, sticky="ew", padx=20, pady=20)
+        manual_sync.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            manual_sync,
+            text="Synchronisierung",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=15, weight="bold"),
+        ).grid(row=0, column=0, sticky="w")
         self.sync_button = ctk.CTkButton(
-            actions,
+            manual_sync,
             text="Jetzt synchronisieren",
-            width=176,
-            height=38,
-            corner_radius=8,
+            width=168,
+            height=40,
+            corner_radius=20,
             fg_color=COLORS["green"],
             hover_color=COLORS["green_dark"],
             text_color="white",
-            font=ctk.CTkFont(size=12, weight="bold"),
+            font=ctk.CTkFont(family="Inter", size=13, weight="bold"),
             command=self._start_sync,
         )
-        self.sync_button.grid(row=0, column=0, sticky="w", padx=18, pady=18)
-        schedule_controls = ctk.CTkFrame(actions, fg_color="transparent")
-        schedule_controls.grid(row=0, column=1, sticky="e", padx=18, pady=14)
+        self.sync_button.grid(row=0, column=1, sticky="e")
+        ctk.CTkFrame(
+            actions, fg_color=COLORS["line"], corner_radius=0, height=1
+        ).grid(row=1, column=0, sticky="ew")
+
+        schedule_controls = ctk.CTkFrame(
+            actions, fg_color="transparent", corner_radius=0
+        )
+        schedule_controls.grid(
+            row=2, column=0, sticky="ew", padx=20, pady=20
+        )
+        schedule_controls.grid_columnconfigure(2, weight=1)
         ctk.CTkLabel(
             schedule_controls,
             text="Täglich um",
-            text_color=COLORS["muted"],
-            font=ctk.CTkFont(size=11),
-        ).grid(row=0, column=0, sticky="w", padx=(0, 10))
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=13),
+        ).grid(row=0, column=0, sticky="w", padx=(0, 12))
         self.time_entry = ctk.CTkEntry(
             schedule_controls,
-            width=82,
-            height=34,
+            width=86,
+            height=36,
             corner_radius=8,
             placeholder_text="08:00",
-            fg_color=COLORS["background"],
-            border_color=COLORS["line"],
+            fg_color=COLORS["surface"],
+            border_color=COLORS["input_border"],
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=13),
         )
         self.time_entry.insert(0, "08:00")
-        self.time_entry.grid(row=1, column=0, sticky="w")
+        self.time_entry.grid(row=0, column=1, sticky="w")
         self.schedule_toggle = ctk.CTkSwitch(
             schedule_controls,
-            text="Deaktiviert",
+            text="",
             variable=self.schedule_enabled,
             onvalue=True,
             offvalue=False,
             progress_color=COLORS["green"],
+            fg_color=COLORS["input_border"],
             button_color=COLORS["surface"],
             button_hover_color=COLORS["line"],
-            text_color=COLORS["ink"],
-            font=ctk.CTkFont(size=11),
+            switch_width=36,
+            switch_height=20,
+            width=36,
+            height=20,
             command=self._toggle_schedule,
         )
-        self.schedule_toggle.grid(row=1, column=1, sticky="w", padx=(12, 0))
-
-        ctk.CTkLabel(
-            overview,
-            text="Protokoll",
+        self.schedule_toggle.grid(
+            row=0, column=3, sticky="w", padx=(12, 0)
+        )
+        self.schedule_status_label = ctk.CTkLabel(
+            schedule_controls,
+            text="Deaktiviert",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(size=12, weight="bold"),
-        ).grid(row=3, column=0, sticky="w", pady=(20, 6))
-        self.log_box = ctk.CTkTextbox(
+            font=ctk.CTkFont(family="Inter", size=12),
+        )
+        self.schedule_status_label.grid(
+            row=0, column=4, sticky="w", padx=(12, 0)
+        )
+
+        log_card = ctk.CTkFrame(
             overview,
-            corner_radius=12,
-            fg_color=COLORS["log"],
-            text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Consolas", size=12),
-            wrap="word",
-            height=300,
+            corner_radius=14,
+            fg_color=COLORS["surface"],
             border_width=1,
             border_color=COLORS["line"],
+            height=234,
         )
-        self.log_box.grid(row=4, column=0, sticky="nsew")
-        overview.grid_rowconfigure(4, weight=1)
+        log_card.grid(row=2, column=0, sticky="nsew", pady=(24, 0))
+        log_card.grid_propagate(False)
+        log_card.grid_columnconfigure(0, weight=1)
+        log_card.grid_rowconfigure(1, weight=1)
+        ctk.CTkLabel(
+            log_card,
+            text="Protokoll",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=15, weight="bold"),
+        ).grid(row=0, column=0, sticky="w", padx=20, pady=(20, 16))
+        self.log_box = ctk.CTkTextbox(
+            log_card,
+            corner_radius=8,
+            fg_color=COLORS["log"],
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Inter", size=13),
+            wrap="word",
+            height=160,
+            border_width=0,
+        )
+        self.log_box.grid(row=1, column=0, sticky="nsew", padx=20, pady=(0, 20))
         self.log_box.insert(
             "end",
             "Bereit. Die Automatik läuft über die Windows-Aufgabenplanung.\n",
@@ -405,175 +585,309 @@ class StudIPSyncApp(ctk.CTk):
         self.log_box.configure(state="disabled")
 
         account = self.pages["account"]
+        account_heading = ctk.CTkFrame(
+            account, fg_color="transparent", corner_radius=0
+        )
+        account_heading.grid(row=0, column=0, sticky="ew")
         ctk.CTkLabel(
-            account,
+            account_heading,
             text="Konto & Verbindung",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(size=20, weight="bold"),
+            font=ctk.CTkFont(family="Inter", size=25, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
-            account,
+            account_heading,
             text="Zugangsdaten und Google-Drive-Zielordner verwalten.",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(size=12),
-        ).grid(row=1, column=0, sticky="w", pady=(2, 14))
+            font=ctk.CTkFont(family="Inter", size=13),
+        ).grid(row=1, column=0, sticky="w", pady=(8, 0))
 
-        account_card = ctk.CTkFrame(
+        studip_card = ctk.CTkFrame(
             account,
-            corner_radius=12,
+            corner_radius=14,
             fg_color=COLORS["surface"],
             border_width=1,
             border_color=COLORS["line"],
         )
-        account_card.grid(row=2, column=0, sticky="ew")
-        account_card.grid_columnconfigure((0, 1), weight=1, uniform="account-fields")
+        studip_card.grid(row=1, column=0, sticky="ew", pady=(20, 0))
+        studip_card.grid_columnconfigure(0, weight=1)
+        studip_heading = ctk.CTkFrame(
+            studip_card, fg_color="transparent", corner_radius=0
+        )
+        studip_heading.grid(
+            row=0, column=0, sticky="ew", padx=20, pady=(16, 12)
+        )
+        studip_heading.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(
-            account_card,
-            text="Stud.IP-Kennung",
+            studip_heading,
+            text="Stud.IP",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(size=11, weight="bold"),
-        ).grid(row=0, column=0, sticky="w", padx=(18, 8), pady=(16, 4))
-        ctk.CTkLabel(
-            account_card,
-            text="Stud.IP-Passwort",
-            text_color=COLORS["ink"],
-            font=ctk.CTkFont(size=11, weight="bold"),
-        ).grid(row=0, column=1, sticky="w", padx=(8, 18), pady=(16, 4))
-        self.setup_username_entry = ctk.CTkEntry(
-            account_card,
-            height=36,
-            corner_radius=8,
-            fg_color=COLORS["background"],
-            border_color=COLORS["line"],
-        )
-        self.setup_username_entry.grid(
-            row=1, column=0, sticky="ew", padx=(18, 8), pady=(0, 14)
-        )
-        self.setup_password_entry = ctk.CTkEntry(
-            account_card,
-            height=36,
-            corner_radius=8,
-            show="•",
-            fg_color=COLORS["background"],
-            border_color=COLORS["line"],
-        )
-        self.setup_password_entry.grid(
-            row=1, column=1, sticky="ew", padx=(8, 18), pady=(0, 14)
-        )
-        ctk.CTkLabel(
-            account_card,
-            text="Google Drive",
-            text_color=COLORS["ink"],
-            font=ctk.CTkFont(size=11, weight="bold"),
-        ).grid(row=2, column=0, sticky="w", padx=(18, 8), pady=(2, 4))
-        self.setup_folder_label = ctk.CTkLabel(
-            account_card,
-            text=drive_folder_label(self.folder_id, self.folder_name),
-            text_color=COLORS["muted"],
-            font=ctk.CTkFont(size=11),
-            anchor="w",
-        )
-        self.setup_folder_label.grid(
-            row=3, column=0, sticky="w", padx=(18, 8), pady=(0, 16)
-        )
-        self.setup_connect_button = ctk.CTkButton(
-            account_card,
-            text="Google Drive auswählen",
-            height=36,
-            corner_radius=8,
-            fg_color=COLORS["green_light"],
-            hover_color="#d4e5d7",
-            text_color=COLORS["green_dark"],
-            font=ctk.CTkFont(size=11, weight="bold"),
-            command=self._setup_choose_drive_folder,
-        )
-        self.setup_connect_button.grid(
-            row=2, column=1, rowspan=2, sticky="e", padx=(8, 18), pady=(2, 10)
-        )
-        self.setup_save_button = ctk.CTkButton(
-            account_card,
-            text="Speichern",
-            height=36,
-            corner_radius=8,
-            fg_color=COLORS["green_light"],
-            hover_color="#d4e5d7",
-            text_color=COLORS["green_dark"],
-            font=ctk.CTkFont(size=11, weight="bold"),
-            command=self._finish_initial_setup,
-        )
-        self.setup_save_button.grid(
-            row=4, column=1, sticky="e", padx=(8, 18), pady=(0, 16)
-        )
+            font=ctk.CTkFont(family="Inter", size=16, weight="bold"),
+        ).grid(row=0, column=0, sticky="w")
         self.setup_check_button = ctk.CTkButton(
-            account_card, text="Stud.IP-Anmeldung prüfen", height=36,
+            studip_heading,
+            text="Anmeldung prüfen",
+            width=124,
+            height=28,
+            corner_radius=8,
+            border_width=1,
+            border_color=COLORS["line"],
+            fg_color=COLORS["surface"],
+            hover_color=COLORS["green_light"],
+            text_color=COLORS["green_dark"],
+            font=ctk.CTkFont(family="Inter", size=11, weight="bold"),
             command=self._check_studip_login,
         )
-        self.setup_check_button.grid(row=4, column=0, sticky="w", padx=18, pady=(0, 16))
-        self.clear_data_button = ctk.CTkButton(
-            account,
-            text="App-Daten löschen",
-            height=32,
-            fg_color="transparent",
-            hover_color=COLORS["red_light"],
-            text_color=COLORS["red"],
-            font=ctk.CTkFont(size=11, weight="bold"),
-            command=self._clear_user_data,
+        self.setup_check_button.grid(row=0, column=2, sticky="e", padx=(0, 8))
+        self.setup_save_button = ctk.CTkButton(
+            studip_heading,
+            text="Speichern",
+            width=84,
+            height=28,
+            corner_radius=8,
+            border_width=1,
+            border_color=COLORS["line"],
+            fg_color=COLORS["surface"],
+            hover_color=COLORS["green_light"],
+            text_color=COLORS["green_dark"],
+            font=ctk.CTkFont(family="Inter", size=11, weight="bold"),
+            command=self._finish_initial_setup,
         )
-        self.clear_data_button.grid(row=3, column=0, pady=(8, 0))
+        self.setup_save_button.grid(row=0, column=3, sticky="e")
 
-        files = self.pages["files"]
+        credentials = ctk.CTkFrame(
+            studip_card, fg_color="transparent", corner_radius=0
+        )
+        credentials.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 20))
+        credentials.grid_columnconfigure((0, 1), weight=1, uniform="account-fields")
         ctk.CTkLabel(
-            files,
-            text="Neue Dateien",
+            credentials,
+            text="Stud.IP-Kennung",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(size=20, weight="bold"),
-        ).grid(row=0, column=0, sticky="w")
+            font=ctk.CTkFont(family="Inter", size=13),
+        ).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
         ctk.CTkLabel(
-            files,
-            text="Nach Synchronisationsdatum sortiert",
-            text_color=COLORS["muted"],
-            font=ctk.CTkFont(size=12),
-        ).grid(row=1, column=0, sticky="w", pady=(2, 14))
-        files_card = ctk.CTkFrame(
-            files,
-            corner_radius=12,
+            credentials,
+            text="Stud.IP-Passwort",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=13),
+        ).grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 8))
+        self.setup_username_entry = ctk.CTkEntry(
+            credentials,
+            height=44,
+            corner_radius=8,
+            fg_color=COLORS["surface"],
+            border_color=COLORS["input_border"],
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=14),
+        )
+        self.setup_username_entry.grid(
+            row=1, column=0, sticky="ew", padx=(0, 8)
+        )
+        self.setup_password_entry = ctk.CTkEntry(
+            credentials,
+            height=44,
+            corner_radius=8,
+            show="•",
+            fg_color=COLORS["surface"],
+            border_color=COLORS["input_border"],
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=14),
+        )
+        self.setup_password_entry.grid(
+            row=1, column=1, sticky="ew", padx=(8, 0)
+        )
+
+        drive_card = ctk.CTkFrame(
+            account,
+            corner_radius=14,
             fg_color=COLORS["surface"],
             border_width=1,
             border_color=COLORS["line"],
         )
-        files_card.grid(row=2, column=0, sticky="nsew")
-        files_card.grid_rowconfigure(0, weight=1)
+        drive_card.grid(row=2, column=0, sticky="ew", pady=(20, 0))
+        drive_card.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            drive_card,
+            text="Google Drive",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=16, weight="bold"),
+        ).grid(row=0, column=0, sticky="w", padx=20, pady=(20, 16))
+        folder_row = ctk.CTkFrame(
+            drive_card, fg_color="transparent", corner_radius=0
+        )
+        folder_row.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 20))
+        folder_row.grid_columnconfigure(0, weight=1)
+        folder_value = ctk.CTkFrame(
+            folder_row,
+            fg_color=COLORS["surface"],
+            corner_radius=8,
+            border_width=1,
+            border_color=COLORS["input_border"],
+            height=44,
+        )
+        folder_value.grid(row=0, column=0, sticky="ew", padx=(0, 12))
+        folder_value.grid_propagate(False)
+        folder_value.grid_columnconfigure(0, weight=1)
+        self.setup_folder_label = ctk.CTkLabel(
+            folder_value,
+            text=drive_folder_label(self.folder_id, self.folder_name),
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Inter", size=14),
+            anchor="w",
+        )
+        self.setup_folder_label.grid(row=0, column=0, sticky="ew", padx=12)
+        self.setup_connect_button = ctk.CTkButton(
+            folder_row,
+            text="",
+            image=self._folder_image,
+            width=44,
+            height=44,
+            corner_radius=8,
+            border_spacing=0,
+            fg_color="transparent",
+            hover_color=COLORS["green_light"],
+            command=self._setup_choose_drive_folder,
+        )
+        self.setup_connect_button.grid(row=0, column=1, sticky="e")
+
+        data_card = ctk.CTkFrame(
+            account,
+            corner_radius=14,
+            fg_color=COLORS["surface"],
+            border_width=1,
+            border_color=COLORS["line"],
+        )
+        data_card.grid(row=3, column=0, sticky="ew", pady=(20, 0))
+        data_card.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            data_card,
+            text="App-Daten",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=16, weight="bold"),
+        ).grid(row=0, column=0, sticky="w", padx=20, pady=20)
+        self.clear_data_button = ctk.CTkButton(
+            data_card,
+            text="",
+            image=self._delete_image,
+            width=44,
+            height=44,
+            corner_radius=8,
+            border_spacing=0,
+            fg_color="transparent",
+            hover_color=COLORS["red_light"],
+            command=self._clear_user_data,
+        )
+        self.clear_data_button.grid(row=0, column=1, sticky="e", padx=20, pady=16)
+
+        files = self.pages["files"]
+        files_heading = ctk.CTkFrame(
+            files, fg_color="transparent", corner_radius=0
+        )
+        files_heading.grid(row=0, column=0, sticky="ew")
+        ctk.CTkLabel(
+            files_heading,
+            text="Neue Dateien",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Inter", size=25, weight="bold"),
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(
+            files_heading,
+            text="Nach Synchronisationsdatum sortiert",
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Inter", size=13),
+        ).grid(row=1, column=0, sticky="w", pady=(8, 0))
+        files_card = ctk.CTkFrame(
+            files,
+            corner_radius=14,
+            fg_color=COLORS["surface"],
+            border_width=1,
+            border_color=COLORS["line"],
+            height=312,
+        )
+        files_card.grid(row=1, column=0, sticky="ew", pady=(24, 0))
+        files_card.grid_propagate(False)
         files_card.grid_columnconfigure(0, weight=1)
+        files_card.grid_rowconfigure(0, weight=1)
         self.files_box = ctk.CTkTextbox(
             files_card,
             fg_color="transparent",
-            text_color=COLORS["ink"],
-            font=ctk.CTkFont(size=12),
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Inter", size=14),
             wrap="word",
+            border_width=0,
         )
-        self.files_box.grid(row=0, column=0, sticky="nsew", padx=14, pady=14)
+        self.files_box.grid(row=0, column=0, sticky="nsew", padx=24, pady=24)
         self.files_empty_label = ctk.CTkLabel(
             files_card,
             text="Noch keine neuen Dateien synchronisiert.",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(size=12),
+            font=ctk.CTkFont(family="Inter", size=14),
         )
-        files.grid_rowconfigure(2, weight=1)
+        files.grid_rowconfigure(1, weight=1)
         self._render_new_files()
 
     def _show_page(self, page):
         for frame in self.pages.values():
             frame.grid_remove()
         self.pages[page].grid()
-        for page_name, button in self.page_buttons.items():
-            button.configure(
-                fg_color=COLORS["green"] if page_name == page else "transparent",
-                hover_color=COLORS["green_light"],
-                text_color="white" if page_name == page else COLORS["ink"],
-                font=ctk.CTkFont(size=14, weight="bold" if page_name == page else "normal"),
-            )
+        self.current_page = page
+        self._update_navigation()
         if page == "files":
             self._render_new_files()
+
+    def _update_navigation(self):
+        expanded = self.sidebar_expanded
+        for page, button in self.page_buttons.items():
+            active = page == self.current_page
+            button.configure(
+                image=self._nav_images[page][active],
+                text=self.page_labels[page] if expanded else "",
+                anchor="w" if expanded else "center",
+                width=172 if expanded else 44,
+                fg_color=COLORS["green_light"] if active and expanded else "transparent",
+                hover_color=COLORS["green_light"],
+                text_color=COLORS["green"] if active else COLORS["muted"],
+                font=ctk.CTkFont(
+                    family="Inter",
+                    size=12,
+                    weight="bold" if active else "normal",
+                ),
+            )
+            button.grid_configure(
+                padx=(13, 16) if expanded else (7, 10)
+            )
+            self.nav_indicators[page].configure(
+                fg_color=COLORS["green"] if active else "transparent"
+            )
+
+    def _toggle_sidebar(self):
+        self.sidebar_expanded = not self.sidebar_expanded
+        width = 204 if self.sidebar_expanded else 64
+        self.sidebar.configure(width=width)
+        self.navigation.configure(width=width)
+        self.brand_frame.configure(width=172 if self.sidebar_expanded else 44)
+        self.brand_frame.grid_configure(
+            padx=16 if self.sidebar_expanded else 10
+        )
+        self.brand_image_label.grid_configure(
+            padx=(0, 9) if self.sidebar_expanded else 7
+        )
+        if self.sidebar_expanded:
+            self.brand_copy.grid()
+        else:
+            self.brand_copy.grid_remove()
+        for nav_row in self.nav_rows.values():
+            nav_row.configure(width=width)
+        self.sidebar_toggle.configure(
+            text="<" if self.sidebar_expanded else ">",
+            width=172 if self.sidebar_expanded else 44,
+            anchor="w" if self.sidebar_expanded else "center",
+        )
+        self.sidebar_toggle.grid_configure(
+            padx=16 if self.sidebar_expanded else 10
+        )
+        self._update_navigation()
 
     def _render_new_files(self):
         self.files_box.configure(state="normal")
@@ -721,7 +1035,8 @@ class StudIPSyncApp(ctk.CTk):
             messagebox.showerror("Einrichtung", str(error), parent=self)
             return
 
-        self.setup_connect_button.configure(state="disabled", text="Browser wird geöffnet …")
+        self.setup_connect_button.configure(state="disabled")
+        self.setup_folder_label.configure(text="Browser wird geöffnet …")
 
         def worker():
             try:
@@ -741,7 +1056,7 @@ class StudIPSyncApp(ctk.CTk):
                 "Stud.IP-Anmeldung", "Bitte Kennung und Passwort eintragen.", parent=self
             )
             return
-        self.setup_check_button.configure(state="disabled", text="Prüfe Anmeldung …")
+        self.setup_check_button.configure(state="disabled", text="Prüfe …")
 
         def worker():
             try:
@@ -755,13 +1070,17 @@ class StudIPSyncApp(ctk.CTk):
         threading.Thread(target=worker, daemon=True).start()
 
     def _show_login_check_result(self, title, message):
-        self.setup_check_button.configure(state="normal", text="Stud.IP-Anmeldung prüfen")
+        self.setup_check_button.configure(state="normal", text="Anmeldung prüfen")
         if title.endswith("erfolgreich"):
             messagebox.showinfo(title, message, parent=self)
         else:
             messagebox.showerror(title, message, parent=self)
+
     def _setup_folder_result(self, folder_id, folder_name, error):
-        self.setup_connect_button.configure(state="normal", text="Google Drive auswählen")
+        self.setup_connect_button.configure(state="normal")
+        self.setup_folder_label.configure(
+            text=drive_folder_label(self.setup_folder_id, self.setup_folder_name)
+        )
         if error:
             messagebox.showerror("Google-Ordnerauswahl", error, parent=self)
             return
@@ -884,9 +1203,9 @@ class StudIPSyncApp(ctk.CTk):
 
     def _set_schedule_state(self, enabled):
         self.schedule_enabled.set(enabled)
-        self.schedule_toggle.configure(
-            state="normal",
-            text="Aktiviert" if enabled else "Deaktiviert",
+        self.schedule_toggle.configure(state="normal")
+        self.schedule_status_label.configure(
+            text="Aktiviert" if enabled else "Deaktiviert"
         )
 
     def _toggle_schedule(self):
