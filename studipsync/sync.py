@@ -73,16 +73,55 @@ def synchronize(project_dir=PROJECT_DIR, log=print):
     for course_id, course_name in courses:
         log(f"Kurs: {course_name}")
         drive_folder_id = drive.ensure_course_folder(course_name)
+        drive_files = drive.list_course_files(drive_folder_id)
+        drive_file_ids = {item["id"] for item in drive_files}
+        claimed_drive_file_ids = set()
+        present_state_keys = set()
+        file_refs = [
+            file_ref
+            for file_ref in studip.file_refs(course_id)
+            if file_ref["attributes"].get("is-downloadable", True)
+        ]
 
-        for file_ref in studip.file_refs(course_id):
+        for file_ref in file_refs:
+            state_key = f"{course_id}:{file_ref['id']}"
+            state_entry = state.entries.get(state_key, {})
+            drive_file_id = state_entry.get("drive_file_id")
+            if drive_file_id in drive_file_ids and drive_file_id not in claimed_drive_file_ids:
+                claimed_drive_file_ids.add(drive_file_id)
+                present_state_keys.add(state_key)
+
+        for file_ref in file_refs:
             attributes = file_ref["attributes"]
-            if not attributes.get("is-downloadable", True):
-                continue
-
             # Die Kombination aus Kurs-ID und File-Ref-ID bleibt stabil, auch
             # wenn sich der sichtbare Dateiname in Stud.IP ändert.
             state_key = f"{course_id}:{file_ref['id']}"
-            if state.contains(state_key):
+            if state_key in present_state_keys:
+                continue
+
+            existing_file = next(
+                (
+                    item
+                    for item in drive_files
+                    if item["id"] not in claimed_drive_file_ids
+                    and item.get("name") == attributes["name"]
+                ),
+                None,
+            )
+            if existing_file:
+                claimed_drive_file_ids.add(existing_file["id"])
+                state.remember(
+                    state_key,
+                    {
+                        "course_id": course_id,
+                        "course_name": course_name,
+                        "file_ref_id": file_ref["id"],
+                        "file_name": attributes["name"],
+                        "drive_file_id": existing_file["id"],
+                        "studip_changed": attributes.get("chdate"),
+                    },
+                )
+                log(f"  Bereits in Drive: {attributes['name']}")
                 continue
 
             local_path = download_to_temp(studip, file_ref, course_name, project_dir)
@@ -92,6 +131,7 @@ def synchronize(project_dir=PROJECT_DIR, log=print):
                 attributes.get("mime-type", "application/octet-stream"),
                 drive_folder_id,
             )
+            claimed_drive_file_ids.add(drive_file_id)
 
             # Der Status wird erst hier gespeichert. Bei einem Fehler vorher
             # wird die Datei beim nächsten täglichen Lauf erneut versucht.

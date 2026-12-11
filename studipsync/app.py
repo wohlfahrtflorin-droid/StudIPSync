@@ -291,6 +291,13 @@ class StudIPSyncApp(ctk.CTk):
     def _load_ui_image(self, name, size):
         return self._load_image(ui_asset_path(name), size)
 
+    def _update_folder_label(self, folder_id, folder_name):
+        selected = bool(folder_id and folder_name and folder_name.strip())
+        self.setup_folder_label.configure(
+            text=drive_folder_label(folder_id, folder_name),
+            text_color=COLORS["ink"] if selected else COLORS["muted"],
+        )
+
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -352,13 +359,13 @@ class StudIPSyncApp(ctk.CTk):
             self.brand_copy,
             text=APP_NAME,
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=18, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             self.brand_copy,
             text="Stud.IP → Google Drive",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=10),
+            font=ctk.CTkFont(family="Segoe UI", size=10),
         ).grid(row=1, column=0, sticky="w")
         self.brand_copy.grid_remove()
 
@@ -409,7 +416,7 @@ class StudIPSyncApp(ctk.CTk):
                 fg_color="transparent",
                 hover_color=COLORS["green_light"],
                 text_color=COLORS["muted"],
-                font=ctk.CTkFont(family="Inter", size=12),
+                font=ctk.CTkFont(family="Segoe UI", size=12),
                 command=lambda selected_page=page: self._show_page(selected_page),
             )
             button.grid(row=0, column=1, sticky="ew", padx=(7, 10))
@@ -426,7 +433,7 @@ class StudIPSyncApp(ctk.CTk):
             fg_color="transparent",
             hover_color=COLORS["green_light"],
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=20),
+            font=ctk.CTkFont(family="Segoe UI", size=20),
             command=self._toggle_sidebar,
         )
         self.sidebar_toggle.grid(row=3, column=0, sticky="sw", padx=10, pady=16)
@@ -448,13 +455,13 @@ class StudIPSyncApp(ctk.CTk):
             overview_heading,
             text="Synchronisierung",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=25, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=25, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             overview_heading,
             text="Neue Kursdateien aus Stud.IP – automatisch in deinem Google Drive.",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
         ).grid(row=1, column=0, sticky="w", pady=(8, 0))
 
         actions = ctk.CTkFrame(
@@ -475,7 +482,7 @@ class StudIPSyncApp(ctk.CTk):
             manual_sync,
             text="Synchronisierung",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=15, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         self.sync_button = ctk.CTkButton(
             manual_sync,
@@ -486,7 +493,7 @@ class StudIPSyncApp(ctk.CTk):
             fg_color=COLORS["green"],
             hover_color=COLORS["green_dark"],
             text_color="white",
-            font=ctk.CTkFont(family="Inter", size=13, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             command=self._start_sync,
         )
         self.sync_button.grid(row=0, column=1, sticky="e")
@@ -505,7 +512,7 @@ class StudIPSyncApp(ctk.CTk):
             schedule_controls,
             text="Täglich um",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
         ).grid(row=0, column=0, sticky="w", padx=(0, 12))
         self.time_entry = ctk.CTkEntry(
             schedule_controls,
@@ -516,7 +523,7 @@ class StudIPSyncApp(ctk.CTk):
             fg_color=COLORS["surface"],
             border_color=COLORS["input_border"],
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
         )
         self.time_entry.insert(0, "08:00")
         self.time_entry.grid(row=0, column=1, sticky="w")
@@ -543,7 +550,7 @@ class StudIPSyncApp(ctk.CTk):
             schedule_controls,
             text="Deaktiviert",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=12),
+            font=ctk.CTkFont(family="Segoe UI", size=12),
         )
         self.schedule_status_label.grid(
             row=0, column=4, sticky="w", padx=(12, 0)
@@ -565,14 +572,14 @@ class StudIPSyncApp(ctk.CTk):
             log_card,
             text="Protokoll",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=15, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
         ).grid(row=0, column=0, sticky="w", padx=20, pady=(20, 16))
         self.log_box = ctk.CTkTextbox(
             log_card,
             corner_radius=8,
             fg_color=COLORS["log"],
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
             wrap="word",
             height=160,
             border_width=0,
@@ -593,13 +600,13 @@ class StudIPSyncApp(ctk.CTk):
             account_heading,
             text="Konto & Verbindung",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=25, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=25, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             account_heading,
             text="Zugangsdaten und Google-Drive-Zielordner verwalten.",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
         ).grid(row=1, column=0, sticky="w", pady=(8, 0))
 
         studip_card = ctk.CTkFrame(
@@ -622,38 +629,8 @@ class StudIPSyncApp(ctk.CTk):
             studip_heading,
             text="Stud.IP",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=16, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
-        self.setup_check_button = ctk.CTkButton(
-            studip_heading,
-            text="Anmeldung prüfen",
-            width=124,
-            height=28,
-            corner_radius=8,
-            border_width=1,
-            border_color=COLORS["line"],
-            fg_color=COLORS["surface"],
-            hover_color=COLORS["green_light"],
-            text_color=COLORS["green_dark"],
-            font=ctk.CTkFont(family="Inter", size=11, weight="bold"),
-            command=self._check_studip_login,
-        )
-        self.setup_check_button.grid(row=0, column=2, sticky="e", padx=(0, 8))
-        self.setup_save_button = ctk.CTkButton(
-            studip_heading,
-            text="Speichern",
-            width=84,
-            height=28,
-            corner_radius=8,
-            border_width=1,
-            border_color=COLORS["line"],
-            fg_color=COLORS["surface"],
-            hover_color=COLORS["green_light"],
-            text_color=COLORS["green_dark"],
-            font=ctk.CTkFont(family="Inter", size=11, weight="bold"),
-            command=self._finish_initial_setup,
-        )
-        self.setup_save_button.grid(row=0, column=3, sticky="e")
 
         credentials = ctk.CTkFrame(
             studip_card, fg_color="transparent", corner_radius=0
@@ -664,13 +641,13 @@ class StudIPSyncApp(ctk.CTk):
             credentials,
             text="Stud.IP-Kennung",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
         ).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
         ctk.CTkLabel(
             credentials,
             text="Stud.IP-Passwort",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
         ).grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 8))
         self.setup_username_entry = ctk.CTkEntry(
             credentials,
@@ -679,7 +656,7 @@ class StudIPSyncApp(ctk.CTk):
             fg_color=COLORS["surface"],
             border_color=COLORS["input_border"],
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=14),
+            font=ctk.CTkFont(family="Segoe UI", size=14),
         )
         self.setup_username_entry.grid(
             row=1, column=0, sticky="ew", padx=(0, 8)
@@ -692,7 +669,7 @@ class StudIPSyncApp(ctk.CTk):
             fg_color=COLORS["surface"],
             border_color=COLORS["input_border"],
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=14),
+            font=ctk.CTkFont(family="Segoe UI", size=14),
         )
         self.setup_password_entry.grid(
             row=1, column=1, sticky="ew", padx=(8, 0)
@@ -711,7 +688,7 @@ class StudIPSyncApp(ctk.CTk):
             drive_card,
             text="Google Drive",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=16, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
         ).grid(row=0, column=0, sticky="w", padx=20, pady=(20, 16))
         folder_row = ctk.CTkFrame(
             drive_card, fg_color="transparent", corner_radius=0
@@ -726,14 +703,14 @@ class StudIPSyncApp(ctk.CTk):
             border_color=COLORS["input_border"],
             height=44,
         )
-        folder_value.grid(row=0, column=0, sticky="ew", padx=(0, 12))
+        folder_value.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         folder_value.grid_propagate(False)
         folder_value.grid_columnconfigure(0, weight=1)
         self.setup_folder_label = ctk.CTkLabel(
             folder_value,
             text=drive_folder_label(self.folder_id, self.folder_name),
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=14),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
             anchor="w",
         )
         self.setup_folder_label.grid(row=0, column=0, sticky="ew", padx=12)
@@ -764,7 +741,7 @@ class StudIPSyncApp(ctk.CTk):
             data_card,
             text="App-Daten",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=16, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
         ).grid(row=0, column=0, sticky="w", padx=20, pady=20)
         self.clear_data_button = ctk.CTkButton(
             data_card,
@@ -789,13 +766,13 @@ class StudIPSyncApp(ctk.CTk):
             files_heading,
             text="Neue Dateien",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Inter", size=25, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=25, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             files_heading,
             text="Nach Synchronisationsdatum sortiert",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
         ).grid(row=1, column=0, sticky="w", pady=(8, 0))
         files_card = ctk.CTkFrame(
             files,
@@ -813,7 +790,7 @@ class StudIPSyncApp(ctk.CTk):
             files_card,
             fg_color="transparent",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=14),
+            font=ctk.CTkFont(family="Segoe UI", size=14),
             wrap="word",
             border_width=0,
         )
@@ -822,7 +799,7 @@ class StudIPSyncApp(ctk.CTk):
             files_card,
             text="Noch keine neuen Dateien synchronisiert.",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Inter", size=14),
+            font=ctk.CTkFont(family="Segoe UI", size=14),
         )
         files.grid_rowconfigure(1, weight=1)
         self._render_new_files()
@@ -849,7 +826,7 @@ class StudIPSyncApp(ctk.CTk):
                 hover_color=COLORS["green_light"],
                 text_color=COLORS["green"] if active else COLORS["muted"],
                 font=ctk.CTkFont(
-                    family="Inter",
+                    family="Segoe UI",
                     size=12,
                     weight="bold" if active else "normal",
                 ),
@@ -957,10 +934,7 @@ class StudIPSyncApp(ctk.CTk):
         self.needs_setup = True
         self.setup_username_entry.delete(0, "end")
         self.setup_password_entry.delete(0, "end")
-        self.setup_folder_label.configure(
-            text=drive_folder_label(self.folder_id, self.folder_name)
-        )
-        self.setup_save_button.configure(state="disabled")
+        self._update_folder_label(self.folder_id, self.folder_name)
         self.log_box.configure(state="normal")
         self.log_box.delete("1.0", "end")
         self.log_box.insert("end", "App-Daten gelöscht. Bitte neu einrichten.\n")
@@ -994,21 +968,9 @@ class StudIPSyncApp(ctk.CTk):
         )
         self.setup_username_entry.insert(0, self.username)
         self.setup_password_entry.insert(0, self.password)
-        self.setup_folder_label.configure(
-            text=drive_folder_label(self.folder_id, self.folder_name)
-        )
+        self._update_folder_label(self.folder_id, self.folder_name)
         self.setup_folder_id = self.folder_id
         self.setup_folder_name = self.folder_name
-        self.setup_save_button.configure(
-            state=(
-                "normal"
-                if self.username
-                and self.password
-                and self.setup_folder_id
-                and self.setup_folder_name.strip()
-                else "disabled"
-            )
-        )
 
     def _show_initial_setup(self):
         """Navigate to account setup and connection settings."""
@@ -1019,23 +981,33 @@ class StudIPSyncApp(ctk.CTk):
         password = self.setup_password_entry.get()
         if not username or not password:
             messagebox.showerror(
-                "Stud.IP-Anmeldung",
-                "Bitte zuerst Stud.IP-Kennung und Passwort eintragen.",
-                parent=self,
+                "Stud.IP-Anmeldung", "Bitte Kennung und Passwort eintragen.", parent=self
             )
             return
-        try:
-            save_configuration(
-                username,
-                password,
-                self.setup_folder_id,
-                self.setup_folder_name,
-            )
-        except (OSError, ValueError) as error:
-            messagebox.showerror("Einrichtung", str(error), parent=self)
-            return
-
         self.setup_connect_button.configure(state="disabled")
+        self.setup_folder_label.configure(text="Stud.IP-Anmeldung wird geprüft ...")
+
+        def worker():
+            try:
+                StudIPClient(username, password).current_user()
+            except Exception as error:
+                message = studip_login_error(error)
+                self.after(0, lambda: self._setup_login_result(username, password, message))
+            else:
+                self.after(0, lambda: self._setup_login_result(username, password, None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _setup_login_result(self, username, password, error):
+        if error:
+            self.setup_connect_button.configure(state="normal")
+            self.setup_folder_label.configure(
+                text=drive_folder_label(self.setup_folder_id, self.setup_folder_name)
+            )
+            messagebox.showerror(
+                "Stud.IP-Anmeldung fehlgeschlagen", error, parent=self
+            )
+            return
         self.setup_folder_label.configure(text="Browser wird geöffnet …")
 
         def worker():
@@ -1048,39 +1020,9 @@ class StudIPSyncApp(ctk.CTk):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _check_studip_login(self):
-        username = self.setup_username_entry.get().strip()
-        password = self.setup_password_entry.get()
-        if not username or not password:
-            messagebox.showerror(
-                "Stud.IP-Anmeldung", "Bitte Kennung und Passwort eintragen.", parent=self
-            )
-            return
-        self.setup_check_button.configure(state="disabled", text="Prüfe …")
-
-        def worker():
-            try:
-                StudIPClient(username, password).current_user()
-            except Exception as error:
-                title, message = "Stud.IP-Anmeldung fehlgeschlagen", studip_login_error(error)
-            else:
-                title, message = "Stud.IP-Anmeldung erfolgreich", "Die Anmeldung bei Stud.IP war erfolgreich."
-            self.after(0, lambda: self._show_login_check_result(title, message))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _show_login_check_result(self, title, message):
-        self.setup_check_button.configure(state="normal", text="Anmeldung prüfen")
-        if title.endswith("erfolgreich"):
-            messagebox.showinfo(title, message, parent=self)
-        else:
-            messagebox.showerror(title, message, parent=self)
-
     def _setup_folder_result(self, folder_id, folder_name, error):
         self.setup_connect_button.configure(state="normal")
-        self.setup_folder_label.configure(
-            text=drive_folder_label(self.setup_folder_id, self.setup_folder_name)
-        )
+        self._update_folder_label(self.setup_folder_id, self.setup_folder_name)
         if error:
             messagebox.showerror("Google-Ordnerauswahl", error, parent=self)
             return
@@ -1093,15 +1035,8 @@ class StudIPSyncApp(ctk.CTk):
             return
         self.setup_folder_id = folder_id
         self.setup_folder_name = folder_name
-        self.setup_folder_label.configure(text=drive_folder_label(folder_id, folder_name))
-        self.setup_save_button.configure(
-            state=(
-                "normal"
-                if self.setup_username_entry.get().strip()
-                and self.setup_password_entry.get()
-                else "disabled"
-            )
-        )
+        self._update_folder_label(folder_id, folder_name)
+        self._finish_initial_setup()
 
     def _finish_initial_setup(self):
         if not self.setup_folder_id or not self.setup_folder_name.strip():
@@ -1113,13 +1048,6 @@ class StudIPSyncApp(ctk.CTk):
             return
         username = self.setup_username_entry.get().strip()
         password = self.setup_password_entry.get()
-        try:
-            StudIPClient(username, password).current_user()
-        except Exception as error:
-            messagebox.showerror(
-                "Stud.IP-Anmeldung fehlgeschlagen", studip_login_error(error), parent=self
-            )
-            return
         try:
             save_configuration(
                 username,

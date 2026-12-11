@@ -157,6 +157,27 @@ class DriveClient:
         ).execute()
         return folder["id"]
 
+    def list_course_files(self, folder_id):
+        """Liefert alle Dateien im Kursordner, inklusive Pagination."""
+        files = []
+        page_token = None
+        while True:
+            parameters = {
+                "q": f"'{folder_id}' in parents and trashed=false",
+                "fields": "nextPageToken,files(id,name,mimeType)",
+            }
+            if page_token:
+                parameters["pageToken"] = page_token
+            result = self.drive.files().list(**parameters).execute()
+            files.extend(
+                item
+                for item in result.get("files", [])
+                if item.get("mimeType") != "application/vnd.google-apps.folder"
+            )
+            page_token = result.get("nextPageToken")
+            if not page_token:
+                return files
+
     def upload(self, local_path, filename, mime_type, parent_id):
         """Lädt eine lokale Datei als neue Datei in einen Drive-Ordner hoch."""
         media = MediaFileUpload(local_path, mimetype=mime_type, resumable=False)

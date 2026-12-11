@@ -9,6 +9,8 @@
 
 Über **Jetzt synchronisieren** kann die Übertragung jederzeit manuell gestartet werden. Die tägliche automatische Synchronisierung lässt sich im Hauptfenster aktivieren.
 
+Bei jedem Lauf prüft Stud.IPSync den ausgewählten Google-Drive-Zielordner und lädt fehlende Dateien nach, auch wenn sie bereits in einem früheren Lauf synchronisiert wurden.
+
 Die Anwendung löscht keine Dateien aus Google Drive.
 
 
