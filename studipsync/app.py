@@ -13,7 +13,7 @@ import threading
 import customtkinter as ctk
 from dotenv import dotenv_values, set_key
 from PIL import Image
-from tkinter import BooleanVar, messagebox
+from tkinter import BooleanVar, StringVar, TclError, messagebox
 import requests
 
 from .app_paths import PROJECT_DIR, bundled_credentials_path, clear_user_data, data_dir
@@ -24,6 +24,7 @@ from .task_scheduler import create_daily_task, daily_task_is_enabled, delete_dai
 
 
 APP_NAME = "Stud.IPSync"
+STUDIP_AUTO_CHECK_DELAY_MS = 700
 COLORS = {
     "background": "#f8f9f8",
     "surface": "#ffffff",
@@ -186,6 +187,15 @@ class StudIPSyncApp(ctk.CTk):
         self.folder_name = ""
         self.username = ""
         self.password = ""
+        self.studip_username_var = StringVar()
+        self.studip_password_var = StringVar()
+        self._suppress_studip_auto_check = False
+        self._studip_check_after_id = None
+        self._studip_check_generation = 0
+        self._verified_studip_credentials = None
+        self._checking_studip_credentials = None
+        self.studip_username_var.trace_add("write", self._on_studip_credentials_changed)
+        self.studip_password_var.trace_add("write", self._on_studip_credentials_changed)
 
         ctk.set_appearance_mode("light")
         ctk.set_default_color_theme("green")
@@ -195,7 +205,17 @@ class StudIPSyncApp(ctk.CTk):
         self._load_schedule_state()
         self.after_idle(self._center_window)
         self._show_page("overview")
-        self.after(150, self._process_events)
+        self._event_queue_after_id = self.after(100, self._process_events)
+
+    def destroy(self):
+        self._cancel_studip_auto_check()
+        if getattr(self, "_event_queue_after_id", None) is not None:
+            try:
+                self.after_cancel(self._event_queue_after_id)
+            except (RuntimeError, TclError):
+                pass
+            self._event_queue_after_id = None
+        super().destroy()
 
     def _center_window(self, window=None):
         """Center a window on the usable screen area."""
@@ -631,6 +651,14 @@ class StudIPSyncApp(ctk.CTk):
             text_color=COLORS["ink"],
             font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
+        self.studip_status_label = ctk.CTkLabel(
+            studip_heading,
+            text="",
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            anchor="e",
+        )
+        self.studip_status_label.grid(row=0, column=1, sticky="e", padx=(12, 0))
 
         credentials = ctk.CTkFrame(
             studip_card, fg_color="transparent", corner_radius=0
@@ -653,6 +681,7 @@ class StudIPSyncApp(ctk.CTk):
             credentials,
             height=44,
             corner_radius=8,
+            textvariable=self.studip_username_var,
             fg_color=COLORS["surface"],
             border_color=COLORS["input_border"],
             text_color=COLORS["ink"],
@@ -666,6 +695,7 @@ class StudIPSyncApp(ctk.CTk):
             height=44,
             corner_radius=8,
             show="•",
+            textvariable=self.studip_password_var,
             fg_color=COLORS["surface"],
             border_color=COLORS["input_border"],
             text_color=COLORS["ink"],
@@ -674,6 +704,23 @@ class StudIPSyncApp(ctk.CTk):
         self.setup_password_entry.grid(
             row=1, column=1, sticky="ew", padx=(8, 0)
         )
+        for entry in (self.setup_username_entry, self.setup_password_entry):
+            entry.bind("<Return>", self._on_studip_entry_submit)
+            entry.bind("<FocusOut>", self._on_studip_entry_focus_out)
+
+        self.studip_status_detail_label = ctk.CTkLabel(
+            studip_card,
+            text="",
+            text_color=COLORS["red"],
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            anchor="w",
+            justify="left",
+            wraplength=460,
+        )
+        self.studip_status_detail_label.grid(
+            row=2, column=0, sticky="ew", padx=20, pady=(0, 16)
+        )
+        self.studip_status_detail_label.grid_remove()
 
         drive_card = ctk.CTkFrame(
             account,
@@ -812,6 +859,8 @@ class StudIPSyncApp(ctk.CTk):
         self._update_navigation()
         if page == "files":
             self._render_new_files()
+        elif page == "account":
+            self._check_saved_studip_credentials_on_open()
 
     def _update_navigation(self):
         expanded = self.sidebar_expanded
@@ -927,13 +976,19 @@ class StudIPSyncApp(ctk.CTk):
             self.log_dialog.destroy()
             self.log_dialog = None
         self._set_schedule_state(False)
+        self._cancel_studip_auto_check()
+        self._studip_check_generation += 1
+        self._verified_studip_credentials = None
+        self._checking_studip_credentials = None
         self.username = ""
         self.password = ""
         self.folder_id = ""
         self.folder_name = ""
+        self.setup_folder_id = ""
+        self.setup_folder_name = ""
         self.needs_setup = True
-        self.setup_username_entry.delete(0, "end")
-        self.setup_password_entry.delete(0, "end")
+        self._set_studip_entries("", "")
+        self._set_studip_status("")
         self._update_folder_label(self.folder_id, self.folder_name)
         self.log_box.configure(state="normal")
         self.log_box.delete("1.0", "end")
@@ -966,57 +1021,263 @@ class StudIPSyncApp(ctk.CTk):
                 self.folder_name.strip(),
             )
         )
-        self.setup_username_entry.insert(0, self.username)
-        self.setup_password_entry.insert(0, self.password)
+        self._set_studip_entries(self.username, self.password)
+        if self.username and self.password:
+            self._set_studip_status("Gespeichert", COLORS["muted"])
+        elif self.username or self.password:
+            self._set_studip_status("Kennung und Passwort erforderlich", COLORS["muted"])
+        else:
+            self._set_studip_status("")
         self._update_folder_label(self.folder_id, self.folder_name)
         self.setup_folder_id = self.folder_id
         self.setup_folder_name = self.folder_name
+
+    def _current_studip_credentials(self):
+        return self.studip_username_var.get().strip(), self.studip_password_var.get()
+
+    def _set_studip_entries(self, username, password):
+        self._suppress_studip_auto_check = True
+        try:
+            self.studip_username_var.set(username)
+            self.studip_password_var.set(password)
+        finally:
+            self._suppress_studip_auto_check = False
+
+    def _set_studip_status(self, text, color=None, detail="", detail_color=None):
+        self.studip_status_label.configure(
+            text=text, text_color=color or COLORS["muted"]
+        )
+        if detail:
+            self.studip_status_detail_label.configure(
+                text=detail, text_color=detail_color or COLORS["red"]
+            )
+            self.studip_status_detail_label.grid()
+        else:
+            self.studip_status_detail_label.configure(text="")
+            self.studip_status_detail_label.grid_remove()
+
+    def _cancel_studip_auto_check(self):
+        if self._studip_check_after_id is not None:
+            try:
+                self.after_cancel(self._studip_check_after_id)
+            except (RuntimeError, TclError):
+                pass
+            self._studip_check_after_id = None
+
+    def _verify_studip_login(self, username, password):
+        return StudIPClient(username, password).current_user()
+
+    def _auto_save_studip_credentials(self, username, password):
+        credentials_changed = (username, password) != (self.username, self.password)
+        if credentials_changed:
+            try:
+                save_configuration(
+                    username,
+                    password,
+                    self.folder_id,
+                    self.folder_name,
+                )
+            except (OSError, ValueError) as error:
+                self._set_studip_status(
+                    "Anmeldung gültig, Speichern fehlgeschlagen",
+                    COLORS["red"],
+                    detail=str(error),
+                    detail_color=COLORS["red"],
+                )
+                return False
+            self.username = username
+            self.password = password
+            self.needs_setup = not all(
+                (
+                    self.username,
+                    self.password,
+                    self.folder_id.strip(),
+                    self.folder_name.strip(),
+                )
+            )
+            self._append_log("Stud.IP-Anmeldedaten gespeichert.")
+        self._set_studip_status("Verbunden & gespeichert", COLORS["green"])
+        return True
+
+    def _check_saved_studip_credentials_on_open(self):
+        username, password = self._current_studip_credentials()
+        if not username or not password:
+            return
+        if (username, password) == self._verified_studip_credentials:
+            self._auto_save_studip_credentials(username, password)
+            return
+        if (username, password) == self._checking_studip_credentials:
+            return
+        if self._studip_check_after_id is None:
+            self._start_studip_check()
+
+    def _on_studip_credentials_changed(self, *_args):
+        if self._suppress_studip_auto_check:
+            return
+        self._cancel_studip_auto_check()
+        username, password = self._current_studip_credentials()
+        if (username, password) == self._verified_studip_credentials:
+            self._auto_save_studip_credentials(username, password)
+            return
+        self._studip_check_generation += 1
+        self._checking_studip_credentials = None
+        if not username and not password:
+            self._set_studip_status("")
+            return
+        if not username or not password:
+            self._set_studip_status(
+                "Kennung und Passwort erforderlich", COLORS["muted"]
+            )
+            return
+        self._set_studip_status("Wird geprüft …", COLORS["muted"])
+        self._studip_check_after_id = self.after(
+            STUDIP_AUTO_CHECK_DELAY_MS, self._run_pending_studip_check
+        )
+
+    def _run_pending_studip_check(self):
+        self._studip_check_after_id = None
+        self._start_studip_check()
+
+    def _on_studip_entry_submit(self, _event=None):
+        username, password = self._current_studip_credentials()
+        if username and password:
+            self._start_studip_check()
+
+    def _on_studip_entry_focus_out(self, _event=None):
+        if self._studip_check_after_id is not None:
+            self._cancel_studip_auto_check()
+            self._start_studip_check()
+
+    def _start_studip_check(self):
+        self._cancel_studip_auto_check()
+        username, password = self._current_studip_credentials()
+        if not username or not password:
+            return
+        if (username, password) == self._verified_studip_credentials:
+            self._auto_save_studip_credentials(username, password)
+            return
+        if (username, password) == self._checking_studip_credentials:
+            return
+        self._studip_check_generation += 1
+        generation = self._studip_check_generation
+        self._checking_studip_credentials = (username, password)
+        self._set_studip_status("Anmeldung wird geprüft …", COLORS["muted"])
+
+        def worker():
+            try:
+                self._verify_studip_login(username, password)
+            except Exception as error:
+                message = studip_login_error(error)
+                self.event_queue.put(
+                    ("studip_check_result", generation, username, password, message)
+                )
+            else:
+                self.event_queue.put(
+                    ("studip_check_result", generation, username, password, None)
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_studip_check_result(self, generation, username, password, error):
+        try:
+            if not self.winfo_exists():
+                return
+        except (RuntimeError, TclError):
+            return
+        if (
+            generation != self._studip_check_generation
+            or self._current_studip_credentials() != (username, password)
+        ):
+            return
+        self._checking_studip_credentials = None
+        if error is not None:
+            if self._verified_studip_credentials == (username, password):
+                self._verified_studip_credentials = None
+            self._set_studip_status(
+                "Anmeldung fehlgeschlagen",
+                COLORS["red"],
+                detail=error,
+                detail_color=COLORS["red"],
+            )
+            return
+        self._verified_studip_credentials = (username, password)
+        self._auto_save_studip_credentials(username, password)
 
     def _show_initial_setup(self):
         """Navigate to account setup and connection settings."""
         self._show_page("account")
 
     def _setup_choose_drive_folder(self):
-        username = self.setup_username_entry.get().strip()
-        password = self.setup_password_entry.get()
+        username, password = self._current_studip_credentials()
         if not username or not password:
             messagebox.showerror(
                 "Stud.IP-Anmeldung", "Bitte Kennung und Passwort eintragen.", parent=self
             )
             return
+        self._cancel_studip_auto_check()
         self.setup_connect_button.configure(state="disabled")
+        if self._verified_studip_credentials == (username, password):
+            self._auto_save_studip_credentials(username, password)
+            self._setup_login_result(username, password, None)
+            return
+        self._studip_check_generation += 1
+        generation = self._studip_check_generation
+        self._checking_studip_credentials = (username, password)
+        self._set_studip_status("Anmeldung wird geprüft …", COLORS["muted"])
         self.setup_folder_label.configure(text="Stud.IP-Anmeldung wird geprüft ...")
 
         def worker():
             try:
-                StudIPClient(username, password).current_user()
+                self._verify_studip_login(username, password)
             except Exception as error:
                 message = studip_login_error(error)
-                self.after(0, lambda: self._setup_login_result(username, password, message))
+                self.event_queue.put(
+                    ("setup_login_result", username, password, message, generation)
+                )
             else:
-                self.after(0, lambda: self._setup_login_result(username, password, None))
+                self.event_queue.put(
+                    ("setup_login_result", username, password, None, generation)
+                )
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _setup_login_result(self, username, password, error):
+    def _setup_login_result(self, username, password, error, generation=None):
+        is_current = generation is None or generation == self._studip_check_generation
+        if is_current:
+            self._checking_studip_credentials = None
         if error:
             self.setup_connect_button.configure(state="normal")
-            self.setup_folder_label.configure(
-                text=drive_folder_label(self.setup_folder_id, self.setup_folder_name)
-            )
+            self._update_folder_label(self.setup_folder_id, self.setup_folder_name)
+            if is_current:
+                self._set_studip_status(
+                    "Anmeldung fehlgeschlagen",
+                    COLORS["red"],
+                    detail=error,
+                    detail_color=COLORS["red"],
+                )
             messagebox.showerror(
                 "Stud.IP-Anmeldung fehlgeschlagen", error, parent=self
             )
             return
+        if is_current:
+            self._verified_studip_credentials = (username, password)
+            if not self._auto_save_studip_credentials(username, password):
+                self.setup_connect_button.configure(state="normal")
+                self._update_folder_label(self.setup_folder_id, self.setup_folder_name)
+                return
         self.setup_folder_label.configure(text="Browser wird geöffnet …")
 
         def worker():
             try:
                 result = pick_drive_folder(data_dir())
             except Exception as error:
-                self.after(0, lambda: self._setup_folder_result(None, None, str(error)))
+                self.event_queue.put(
+                    ("setup_folder_result", None, None, str(error))
+                )
             else:
-                self.after(0, lambda: self._setup_folder_result(*result, None))
+                self.event_queue.put(
+                    ("setup_folder_result", *result, None)
+                )
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1064,6 +1325,8 @@ class StudIPSyncApp(ctk.CTk):
         self.folder_id = self.setup_folder_id
         self.folder_name = self.setup_folder_name
         self.needs_setup = False
+        self._verified_studip_credentials = (username, password)
+        self._set_studip_status("Verbunden & gespeichert", COLORS["green"])
         self._append_log("Einstellungen wurden gespeichert.")
         self._show_page("overview")
 
@@ -1215,11 +1478,20 @@ class StudIPSyncApp(ctk.CTk):
                     self._set_schedule_state(event[1])
                 elif isinstance(event, tuple) and event[0] == "schedule_state_error":
                     self._show_schedule_state_error(event[1])
+                elif isinstance(event, tuple) and event[0] == "studip_check_result":
+                    _, generation, username, password, error = event
+                    self._on_studip_check_result(generation, username, password, error)
+                elif isinstance(event, tuple) and event[0] == "setup_login_result":
+                    _, username, password, error, generation = event
+                    self._setup_login_result(username, password, error, generation)
+                elif isinstance(event, tuple) and event[0] == "setup_folder_result":
+                    _, folder_id, folder_name, error = event
+                    self._setup_folder_result(folder_id, folder_name, error)
                 else:
                     self._append_log(event)
         except queue.Empty:
             pass
-        self.after(150, self._process_events)
+        self._event_queue_after_id = self.after(100, self._process_events)
 
 
 def main():
