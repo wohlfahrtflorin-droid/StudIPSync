@@ -45,7 +45,7 @@ def download_to_temp(studip, file_ref, course_name, project_dir=PROJECT_DIR):
     return local_path
 
 
-def synchronize(project_dir=PROJECT_DIR, log=print):
+def synchronize(project_dir=PROJECT_DIR, log=print, progress=None):
     """Führt eine vollständige, einseitige Synchronisationsrunde aus.
 
     Für jede neue Stud.IP-Datei gilt die Reihenfolge:
@@ -67,9 +67,17 @@ def synchronize(project_dir=PROJECT_DIR, log=print):
         sync_target = "drive"
 
     studip = StudIPClient(username, password)
+    if progress:
+        progress(0, 0, "Verbinde mit Stud.IP …")
     user = studip.current_user()
-    courses = studip.semester_courses(user["id"], TARGET_SEMESTER)
-    log(f"{len(courses)} Kurse im {TARGET_SEMESTER} gefunden.")
+    semester_setting = (os.environ.get("STUDIP_SEMESTER") or "auto").strip()
+    courses = studip.semester_courses(user["id"], semester_setting)
+    semester_label = (
+        "aktuellen Semester"
+        if semester_setting.lower() == "auto"
+        else semester_setting
+    )
+    log(f"{len(courses)} Kurse im {semester_label} gefunden.")
 
     if sync_target == "local":
         local_root = (os.environ.get("LOCAL_ROOT_FOLDER") or "").strip()
@@ -84,7 +92,10 @@ def synchronize(project_dir=PROJECT_DIR, log=print):
     state = SyncState(project_dir / "sync_state.json")
     new_files = []
 
-    for course_id, course_name in courses:
+    total_courses = len(courses)
+    for course_index, (course_id, course_name) in enumerate(courses, start=1):
+        if progress:
+            progress(course_index, total_courses, f"Prüfe Kurs {course_index}/{total_courses}: {course_name}")
         log(f"Kurs: {course_name}")
         drive_folder_id = drive.ensure_course_folder(course_name)
         drive_files = drive.list_course_files(drive_folder_id)

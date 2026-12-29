@@ -45,6 +45,42 @@ class StudIPClient:
         """Liefert die Daten des aktuell angemeldeten Stud.IP-Benutzers."""
         return self.get_json(f"{API_URL}/users/me")["data"]
 
+    @staticmethod
+    def resolve_semester(semester_data, semester_title=None, now=None):
+        """Return target semester attributes, supporting 'auto' for current semester."""
+        if not semester_data:
+            raise ValueError("Stud.IP lieferte keine Semesterinformationen.")
+
+        if semester_title and semester_title.lower() != "auto":
+            for item in semester_data:
+                if item["attributes"].get("title") == semester_title:
+                    return item["attributes"]
+
+        reference = now or datetime.now()
+        parsed = []
+        for item in semester_data:
+            attrs = item["attributes"]
+            try:
+                start = datetime.fromisoformat(attrs["start"])
+                end = datetime.fromisoformat(attrs["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            ref = reference.replace(tzinfo=start.tzinfo) if start.tzinfo else reference.replace(tzinfo=None)
+            parsed.append((start, end, attrs))
+            if start <= ref <= end:
+                return attrs
+
+        if parsed:
+            ref = reference.replace(tzinfo=parsed[0][0].tzinfo) if parsed[0][0].tzinfo else reference.replace(tzinfo=None)
+            started = [entry for entry in parsed if entry[0] <= ref]
+            if started:
+                started.sort(key=lambda entry: entry[0], reverse=True)
+                return started[0][2]
+            parsed.sort(key=lambda entry: entry[0])
+            return parsed[0][2]
+
+        return semester_data[0]["attributes"]
+
     def semester_courses(self, user_id, semester_title=TARGET_SEMESTER):
         """Liefert die eigenen Kurse, die ein bestimmtes Semester berühren.
 
@@ -57,11 +93,7 @@ class StudIPClient:
             params={"page[limit]": 100},
         )["data"]
         semesters = {item["id"]: item["attributes"] for item in semester_data}
-        target = next(
-            item["attributes"]
-            for item in semester_data
-            if item["attributes"]["title"] == semester_title
-        )
+        target = self.resolve_semester(semester_data, semester_title)
         target_start = datetime.fromisoformat(target["start"])
         target_end = datetime.fromisoformat(target["end"])
 
@@ -148,12 +180,18 @@ class StudIPClient:
     def download_file(self, file_ref):
         """Lädt den Inhalt einer Stud.IP-Datei als Bytes herunter."""
         download_url = f"{API_URL}/file-refs/{file_ref['id']}/content"
-        response = self.session.get(
-            download_url,
-            headers={"Accept": "*/*"},
-            timeout=60,
-        )
-        response.raise_for_status()
+        response = None
+        for attempt in range(3):
+            response = self.session.get(
+                download_url,
+                headers={"Accept": "*/*"},
+                timeout=60,
+            )
+            status = response.status_code
+            if not isinstance(status, int) or status < 500 or attempt == 2:
+                response.raise_for_status()
+                break
+            time.sleep(0.5 * (2**attempt))
         content = response.content
         # Stud.IP may redirect expired/invalid sessions to its HTML login page
         # with HTTP 200. Never let that page be saved under the original name.
