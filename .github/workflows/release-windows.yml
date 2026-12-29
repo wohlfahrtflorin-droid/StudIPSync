@@ -109,8 +109,10 @@ jobs:
           $tag = "${{ steps.version.outputs.tag }}"
           $version = "${{ steps.version.outputs.version }}"
           $setupExe = "$PWD\dist\StudIPSync-Setup-$version.exe"
+          $latestSetupExe = "$PWD\dist\StudIPSync-Setup.exe"
+          Copy-Item $setupExe $latestSetupExe -Force
           $appExe = "$PWD\dist\StudIPSync.exe"
-          gh release create $tag $setupExe $appExe `
+          gh release create $tag $setupExe $latestSetupExe $appExe `
             --title "Stud.IPSync $tag" `
             --generate-notes `
             --latest
