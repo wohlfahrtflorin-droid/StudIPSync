@@ -92,7 +92,7 @@ class DownloadAndLaunchInstallerTests(unittest.TestCase):
 
     @patch("studipsync.updater.subprocess.Popen")
     @patch("studipsync.updater.requests.get")
-    def test_launches_installer_silently_when_requested(self, mock_get, mock_popen):
+    def test_launches_installer_silently_via_exit_waiter(self, mock_get, mock_popen):
         response = MagicMock()
         response.__enter__.return_value = response
         response.iter_content.return_value = [b"MZ"]
@@ -101,22 +101,19 @@ class DownloadAndLaunchInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with patch("studipsync.updater.sys.platform", "win32"):
                 path = download_and_launch_installer(
-                    "https://example.com/StudIPSync-Setup-1.2.2.exe",
-                    "StudIPSync-Setup-1.2.2.exe",
+                    "https://example.com/StudIPSync-Setup-1.7.exe",
+                    "StudIPSync-Setup-1.7.exe",
                     download_dir=tmp,
                     silent=True,
                 )
 
-            mock_popen.assert_called_once_with(
-                [
-                    str(path),
-                    "/SILENT",
-                    "/SUPPRESSMSGBOXES",
-                    "/NORESTART",
-                    "/CLOSEAPPLICATIONS",
-                ],
-                close_fds=True,
-            )
+            mock_popen.assert_called_once()
+            cmd = mock_popen.call_args.args[0]
+            self.assertEqual(cmd[0], "powershell.exe")
+            self.assertIn("Get-Process -Name 'StudIPSync'", cmd[-1])
+            self.assertIn(str(path), cmd[-1])
+            self.assertIn("/SILENT", cmd[-1])
+            self.assertIn("/FORCECLOSEAPPLICATIONS", cmd[-1])
 
 
 if __name__ == "__main__":

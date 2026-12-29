@@ -83,6 +83,23 @@ def check_for_update(current_version, timeout=5):
     }
 
 
+def _powershell_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def build_silent_update_handoff_script(installer_path, process_name="StudIPSync"):
+    """Build a PowerShell script that waits for the app to exit before updating."""
+    installer_lit = _powershell_literal(installer_path)
+    process_lit = _powershell_literal(process_name)
+    return (
+        "$deadline = (Get-Date).AddSeconds(20); "
+        f"while ((Get-Process -Name {process_lit} -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) "
+        "{ Start-Sleep -Milliseconds 250 }; "
+        f"Start-Process -FilePath {installer_lit} "
+        "-ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/FORCECLOSEAPPLICATIONS'"
+    )
+
+
 def download_and_launch_installer(
     installer_url,
     installer_name,
@@ -103,17 +120,28 @@ def download_and_launch_installer(
                     file_handle.write(chunk)
 
     if sys.platform == "win32":
-        command = [str(target_path)]
         if silent:
-            command.extend(
-                [
-                    "/SILENT",
-                    "/SUPPRESSMSGBOXES",
-                    "/NORESTART",
-                    "/CLOSEAPPLICATIONS",
-                ]
+            script = build_silent_update_handoff_script(target_path)
+            creationflags = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "DETACHED_PROCESS", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             )
-        subprocess.Popen(command, close_fds=True)
+            subprocess.Popen(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    script,
+                ],
+                close_fds=True,
+                creationflags=creationflags,
+            )
+        else:
+            subprocess.Popen([str(target_path)], close_fds=True)
     else:
         webbrowser.open(target_path.resolve().as_uri())
     return target_path
