@@ -1,0 +1,116 @@
+name: Release Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "studipsync/**"
+      - "run_app.py"
+      - "assets/**"
+      - "packaging/windows/**"
+      - "requirements.txt"
+      - ".github/workflows/release-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          python -m pytest -q
+
+      - name: Write Google OAuth credentials
+        shell: pwsh
+        env:
+          GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
+        run: |
+          if (-not $env:GOOGLE_CREDENTIALS_JSON) {
+            throw "GitHub Secret GOOGLE_CREDENTIALS_JSON fehlt. Bitte den Inhalt von credentials.json unter Settings -> Secrets and variables -> Actions hinterlegen."
+          }
+          [System.IO.File]::WriteAllText("$PWD\credentials.json", $env:GOOGLE_CREDENTIALS_JSON)
+
+      - name: Compute release version
+        id: version
+        shell: pwsh
+        run: |
+          $initPath = Join-Path $PWD "studipsync\__init__.py"
+          $content = Get-Content $initPath -Raw
+          if ($content -match '__version__\s*=\s*"(\d+)\.(\d+)(?:\.\d+)?"') {
+            $majorMinor = "$($Matches[1]).$($Matches[2])"
+          } else {
+            $majorMinor = "1.2"
+          }
+          $releaseVersion = "$majorMinor.${{ github.run_number }}"
+          $updated = $content -replace '__version__\s*=\s*"[^"]+"', "__version__ = `"$releaseVersion`""
+          [System.IO.File]::WriteAllText($initPath, $updated)
+          "version=$releaseVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$releaseVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build Windows executable with PyInstaller
+        shell: pwsh
+        run: |
+          python -m PyInstaller `
+            --noconfirm `
+            --clean `
+            --windowed `
+            --onefile `
+            --name StudIPSync `
+            --icon "$PWD\assets\studipsync.ico" `
+            --collect-all customtkinter `
+            --add-data "$PWD\credentials.json;." `
+            --add-data "$PWD\assets;assets" `
+            "$PWD\run_app.py"
+
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Windows Setup installer
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DMyAppVersion=${{ steps.version.outputs.version }}" "/O$PWD\dist" "$PWD\packaging\windows\StudIPSync.iss"
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $version = "${{ steps.version.outputs.version }}"
+          $setupExe = "$PWD\dist\StudIPSync-Setup-$version.exe"
+          $appExe = "$PWD\dist\StudIPSync.exe"
+          gh release create $tag $setupExe $appExe `
+            --title "Stud.IPSync $tag" `
+            --generate-notes `
+            --latest

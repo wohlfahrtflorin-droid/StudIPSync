@@ -83,7 +83,12 @@ def check_for_update(current_version, timeout=5):
     }
 
 
-def download_and_launch_installer(installer_url, installer_name, download_dir=None):
+def download_and_launch_installer(
+    installer_url,
+    installer_name,
+    download_dir=None,
+    silent=False,
+):
     """Download a Windows setup executable to temp and launch it."""
     target_dir = Path(download_dir) if download_dir else Path(tempfile.gettempdir())
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -98,7 +103,17 @@ def download_and_launch_installer(installer_url, installer_name, download_dir=No
                     file_handle.write(chunk)
 
     if sys.platform == "win32":
-        subprocess.Popen([str(target_path)], close_fds=True)
+        command = [str(target_path)]
+        if silent:
+            command.extend(
+                [
+                    "/SILENT",
+                    "/SUPPRESSMSGBOXES",
+                    "/NORESTART",
+                    "/CLOSEAPPLICATIONS",
+                ]
+            )
+        subprocess.Popen(command, close_fds=True)
     else:
         webbrowser.open(target_path.resolve().as_uri())
     return target_path

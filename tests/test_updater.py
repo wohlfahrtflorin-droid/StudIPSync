@@ -90,6 +90,34 @@ class DownloadAndLaunchInstallerTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"MZsetup-bytes")
             mock_popen.assert_called_once_with([str(path)], close_fds=True)
 
+    @patch("studipsync.updater.subprocess.Popen")
+    @patch("studipsync.updater.requests.get")
+    def test_launches_installer_silently_when_requested(self, mock_get, mock_popen):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.iter_content.return_value = [b"MZ"]
+        mock_get.return_value = response
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("studipsync.updater.sys.platform", "win32"):
+                path = download_and_launch_installer(
+                    "https://example.com/StudIPSync-Setup-1.2.2.exe",
+                    "StudIPSync-Setup-1.2.2.exe",
+                    download_dir=tmp,
+                    silent=True,
+                )
+
+            mock_popen.assert_called_once_with(
+                [
+                    str(path),
+                    "/SILENT",
+                    "/SUPPRESSMSGBOXES",
+                    "/NORESTART",
+                    "/CLOSEAPPLICATIONS",
+                ],
+                close_fds=True,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

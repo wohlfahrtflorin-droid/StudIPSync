@@ -1983,8 +1983,13 @@ class StudIPSyncApp(ctk.CTk):
             text="Update installieren" if has_installer else "Download öffnen",
         )
         self.update_banner.grid()
+        if getattr(sys, "frozen", False) and has_installer and not self._is_updating:
+            self.update_banner_label.configure(
+                text=f"Update auf v{update['version']} wird automatisch installiert …"
+            )
+            self._start_update(silent=True)
 
-    def _start_update(self):
+    def _start_update(self, silent=False):
         if self._is_updating or not self._available_update:
             return
         update = self._available_update
@@ -1999,7 +2004,9 @@ class StudIPSyncApp(ctk.CTk):
         def worker():
             try:
                 download_and_launch_installer(
-                    installer_url, update.get("installer_name")
+                    installer_url,
+                    update.get("installer_name"),
+                    silent=silent,
                 )
             except Exception as error:
                 self.event_queue.put(("update_download_error", str(error)))

@@ -1,6 +1,8 @@
 #define MyAppName "Stud.IPSync"
 #define MyAppDirName "StudIPSync"
-#define MyAppVersion "1.2.1"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.2.1"
+#endif
 #define MyAppPublisher "StudIPSync"
 #define MyAppExeName "StudIPSync.exe"
 
@@ -13,6 +15,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppDirName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+CloseApplications=yes
 OutputBaseFilename={#MyAppDirName}-Setup-{#MyAppVersion}
 SetupIconFile={#SourcePath}\..\..\assets\studipsync.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -32,6 +35,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} starten"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$task = Get-ScheduledTask -TaskName 'StudIPSync Daily' -ErrorAction SilentlyContinue; if ($task) {{ Unregister-ScheduledTask -TaskName 'StudIPSync Daily' -Confirm:$false }}"""; Flags: runhidden waituntilterminated; RunOnceId: RemoveStudIPSyncDailyTask
