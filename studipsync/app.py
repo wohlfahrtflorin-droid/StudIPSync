@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 from datetime import datetime
+import json
 from pathlib import Path
 import queue
 import shutil
@@ -18,13 +19,22 @@ import requests
 
 from .app_paths import PROJECT_DIR, bundled_credentials_path, clear_user_data, data_dir
 from .drive_client import pick_drive_folder
+from .notifications import notify_new_files
 from .sync import synchronize
 from .studip_client import StudIPClient
-from .task_scheduler import create_daily_task, daily_task_is_enabled, delete_daily_task
+from .task_scheduler import (
+    create_daily_task,
+    daily_task_is_enabled,
+    daily_task_time,
+    delete_daily_task,
+)
 
 
 APP_NAME = "Stud.IPSync"
 STUDIP_AUTO_CHECK_DELAY_MS = 700
+LOG_POLL_INTERVAL_MS = 1500
+MAX_LOG_LINES = 500
+DEFAULT_LOG_TEXT = "Bereit. Die Automatik läuft über die Windows-Aufgabenplanung.\n"
 COLORS = {
     "background": "#f8f9f8",
     "surface": "#ffffff",
@@ -84,7 +94,12 @@ def runtime_command():
     """Return the command to run this app's non-interactive sync entry point."""
     if getattr(sys, "frozen", False):
         return sys.executable, None
-    return sys.executable, str(PROJECT_DIR / "run_app.py")
+    executable = Path(sys.executable)
+    if sys.platform == "win32" and executable.name.lower() == "python.exe":
+        pythonw = executable.with_name("pythonw.exe")
+        if pythonw.is_file():
+            executable = pythonw
+    return str(executable), str(PROJECT_DIR / "run_app.py")
 
 
 def save_configuration(username, password, folder_id, folder_name=""):
@@ -118,36 +133,101 @@ def save_configuration(username, password, folder_id, folder_name=""):
 
 def append_log(directory, message):
     """Append a timestamped status line to the persistent application log."""
+    directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    with (directory / "sync.log").open("a", encoding="utf-8") as log_file:
+    log_path = directory / "sync.log"
+    with log_path.open("a", encoding="utf-8") as log_file:
         log_file.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  {message}\n")
+    _trim_log_file(log_path)
+
+
+def _trim_log_file(log_path, max_lines=None):
+    """Keep sync.log bounded so UI reads stay fast."""
+    if max_lines is None:
+        max_lines = MAX_LOG_LINES
+    try:
+        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    if len(lines) > max_lines:
+        log_path.write_text("\n".join(lines[-max_lines:]) + "\n", encoding="utf-8")
+
+
+def read_log_text(directory, max_lines=150):
+    """Return recent lines from sync.log for the overview log widget."""
+    log_path = Path(directory) / "sync.log"
+    if not log_path.is_file():
+        return ""
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not lines:
+        return ""
+    return "\n".join(lines[-max_lines:]) + "\n"
+
+
+def _file_signature(path):
+    """Return (mtime_ns, size) for a file, or None if it does not exist."""
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
 
 
 def new_files_by_date(directory):
-    """Return successfully discovered new files grouped by their log date."""
-    log_path = Path(directory) / "sync.log"
+    """Return successfully discovered new files grouped by their sync date."""
+    directory = Path(directory)
     grouped = {}
-    if not log_path.is_file():
-        return grouped
+    seen = set()
 
-    for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if "  Neu:" not in line:
-            continue
-        date = line[:10]
-        _, _, file_name = line.partition("  Neu:")
-        if len(date) == 10 and file_name.strip():
-            try:
-                timestamp = datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S")
-            except ValueError:
-                timestamp = datetime.min
-            grouped.setdefault(date, []).append((timestamp, file_name.strip()))
+    state_path = directory / "sync_state.json"
+    if state_path.is_file():
+        try:
+            entries = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            entries = {}
+        if isinstance(entries, dict):
+            for entry in entries.values():
+                if not isinstance(entry, dict):
+                    continue
+                synced_at = (entry.get("synced_at") or "").strip()
+                file_name = (entry.get("file_name") or "").strip()
+                if len(synced_at) >= 10 and file_name:
+                    date = synced_at[:10]
+                    try:
+                        timestamp = datetime.strptime(
+                            synced_at[:19], "%Y-%m-%d %H:%M:%S"
+                        )
+                    except ValueError:
+                        timestamp = datetime.min
+                    key = (date, file_name.casefold())
+                    if key not in seen:
+                        seen.add(key)
+                        grouped.setdefault(date, []).append((timestamp, file_name))
+
+    log_path = directory / "sync.log"
+    if log_path.is_file():
+        for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "  Neu:" not in line:
+                continue
+            date = line[:10]
+            _, _, file_name = line.partition("  Neu:")
+            cleaned_name = file_name.strip()
+            if len(date) == 10 and cleaned_name:
+                try:
+                    timestamp = datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    timestamp = datetime.min
+                key = (date, cleaned_name.casefold())
+                if key not in seen:
+                    seen.add(key)
+                    grouped.setdefault(date, []).append((timestamp, cleaned_name))
 
     for entries in grouped.values():
         entries.sort(key=lambda entry: (entry[0], entry[1].casefold()), reverse=True)
     return grouped
 
 
-def run_sync(log_callback):
+def run_sync(log_callback, notify=False):
     """Run one sync and report failures without hiding them."""
     directory = data_dir()
 
@@ -157,7 +237,9 @@ def run_sync(log_callback):
 
     try:
         log("Synchronisation wird gestartet.")
-        synchronize(directory, log=log)
+        new_files = synchronize(directory, log=log) or []
+        if notify and new_files:
+            notify_new_files(new_files, icon_path=asset_path("icon-64.png"))
         return True, "Synchronisation abgeschlossen."
     except Exception as error:
         log(f"Fehler: {error}")
@@ -202,10 +284,14 @@ class StudIPSyncApp(ctk.CTk):
 
         self._build_ui()
         self._load_configuration()
+        self._load_log_from_disk()
         self._load_schedule_state()
         self.after_idle(self._center_window)
         self._show_page("overview")
         self._event_queue_after_id = self.after(100, self._process_events)
+        self._log_poll_after_id = self.after(
+            LOG_POLL_INTERVAL_MS, self._poll_external_updates
+        )
 
     def destroy(self):
         self._cancel_studip_auto_check()
@@ -215,6 +301,12 @@ class StudIPSyncApp(ctk.CTk):
             except (RuntimeError, TclError):
                 pass
             self._event_queue_after_id = None
+        if getattr(self, "_log_poll_after_id", None) is not None:
+            try:
+                self.after_cancel(self._log_poll_after_id)
+            except (RuntimeError, TclError):
+                pass
+            self._log_poll_after_id = None
         super().destroy()
 
     def _center_window(self, window=None):
@@ -553,6 +645,9 @@ class StudIPSyncApp(ctk.CTk):
         )
         self.time_entry.insert(0, "08:00")
         self.time_entry.grid(row=0, column=1, sticky="w")
+        self.time_entry.bind("<Return>", self._on_schedule_time_changed)
+        self.time_entry.bind("<FocusOut>", self._on_schedule_time_changed)
+        self._scheduled_time = "08:00"
         self.schedule_toggle = ctk.CTkSwitch(
             schedule_controls,
             text="",
@@ -611,11 +706,10 @@ class StudIPSyncApp(ctk.CTk):
             border_width=0,
         )
         self.log_box.grid(row=1, column=0, sticky="nsew", padx=20, pady=(0, 20))
-        self.log_box.insert(
-            "end",
-            "Bereit. Die Automatik läuft über die Windows-Aufgabenplanung.\n",
-        )
+        self.log_box.insert("end", DEFAULT_LOG_TEXT)
         self.log_box.configure(state="disabled")
+        self._last_log_signature = None
+        self._last_state_signature = None
 
         account = self.pages["account"]
         account_heading = ctk.CTkFrame(
@@ -1382,6 +1476,7 @@ class StudIPSyncApp(ctk.CTk):
         def worker():
             try:
                 enabled = daily_task_is_enabled()
+                schedule_time = daily_task_time() if enabled else None
             except (OSError, subprocess.CalledProcessError) as error:
                 details = (
                     getattr(error, "stderr", None)
@@ -1390,7 +1485,7 @@ class StudIPSyncApp(ctk.CTk):
                 )
                 self.event_queue.put(("schedule_state_error", details))
             else:
-                self.event_queue.put(("schedule_state", enabled))
+                self.event_queue.put(("schedule_state", enabled, schedule_time))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1398,19 +1493,33 @@ class StudIPSyncApp(ctk.CTk):
         messagebox.showerror("Automatik", details, parent=self)
         self.schedule_toggle.configure(state="disabled")
 
-    def _set_schedule_state(self, enabled):
+    def _set_schedule_state(self, enabled, schedule_time=None):
         self.schedule_enabled.set(enabled)
         self.schedule_toggle.configure(state="normal")
         self.schedule_status_label.configure(
             text="Aktiviert" if enabled else "Deaktiviert"
         )
+        if schedule_time:
+            self.time_entry.delete(0, "end")
+            self.time_entry.insert(0, schedule_time)
+            self._scheduled_time = schedule_time
+
+    def _on_schedule_time_changed(self, _event=None):
+        if not self.schedule_enabled.get():
+            return
+        new_time = self.time_entry.get().strip()
+        if not new_time or new_time == self._scheduled_time:
+            return
+        if not self._enable_schedule(show_confirmation=False):
+            self.time_entry.delete(0, "end")
+            self.time_entry.insert(0, self._scheduled_time)
 
     def _toggle_schedule(self):
         enabled = bool(self.schedule_enabled.get())
         succeeded = self._enable_schedule() if enabled else self._disable_schedule()
         self._set_schedule_state(enabled if succeeded else not enabled)
 
-    def _enable_schedule(self):
+    def _enable_schedule(self, show_confirmation=True):
         if not self.username or not self.password:
             self._show_initial_setup()
             return False
@@ -1423,9 +1532,10 @@ class StudIPSyncApp(ctk.CTk):
                 parent=self,
             )
             return False
+        schedule_time = self.time_entry.get().strip()
         executable, script = runtime_command()
         try:
-            create_daily_task(self.time_entry.get().strip(), executable, script)
+            create_daily_task(schedule_time, executable, script)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             details = (
                 getattr(error, "stderr", None)
@@ -1434,13 +1544,15 @@ class StudIPSyncApp(ctk.CTk):
             )
             messagebox.showerror("Automatik", details, parent=self)
             return False
-        self._append_log(f"Tägliche Synchronisierung für {self.time_entry.get()} eingerichtet.")
-        messagebox.showinfo(
-            "Automatik aktiviert",
-            "Die tägliche Aufgabe wurde eingerichtet. Sie läuft auch ohne VS Code, "
-            "solange du in Windows angemeldet bist. Aus dem Energiesparmodus kann Windows ihn wecken.",
-            parent=self,
-        )
+        self._scheduled_time = schedule_time
+        self._append_log(f"Tägliche Synchronisierung für {schedule_time} eingerichtet.")
+        if show_confirmation:
+            messagebox.showinfo(
+                "Automatik aktiviert",
+                "Die tägliche Aufgabe wurde eingerichtet. Sie läuft im Hintergrund ohne Terminal, "
+                "solange du in Windows angemeldet bist. Aus dem Energiesparmodus kann Windows ihn wecken.",
+                parent=self,
+            )
         return True
 
     def _disable_schedule(self):
@@ -1458,11 +1570,43 @@ class StudIPSyncApp(ctk.CTk):
         self._append_log("Tägliche Synchronisierung wurde deaktiviert.")
         return True
 
+    def _load_log_from_disk(self):
+        directory = data_dir()
+        self._last_log_signature = _file_signature(directory / "sync.log")
+        self._last_state_signature = _file_signature(directory / "sync_state.json")
+        log_text = read_log_text(directory) or DEFAULT_LOG_TEXT
+        self.log_box.configure(state="normal")
+        self.log_box.delete("1.0", "end")
+        self.log_box.insert("end", log_text)
+        self.log_box.see("end")
+        self.log_box.configure(state="disabled")
+
+    def _poll_external_updates(self):
+        try:
+            if not self.winfo_exists():
+                return
+        except (RuntimeError, TclError):
+            return
+        if not self.is_syncing:
+            directory = data_dir()
+            log_sig = _file_signature(directory / "sync.log")
+            state_sig = _file_signature(directory / "sync_state.json")
+            if log_sig != self._last_log_signature:
+                self._load_log_from_disk()
+                self._render_new_files()
+            elif state_sig != self._last_state_signature:
+                self._last_state_signature = state_sig
+                self._render_new_files()
+        self._log_poll_after_id = self.after(
+            LOG_POLL_INTERVAL_MS, self._poll_external_updates
+        )
+
     def _append_log(self, message):
         self.log_box.configure(state="normal")
         self.log_box.insert("end", f"{message}\n")
         self.log_box.see("end")
         self.log_box.configure(state="disabled")
+        self._last_log_signature = _file_signature(data_dir() / "sync.log")
 
     def _process_events(self):
         try:
@@ -1472,16 +1616,13 @@ class StudIPSyncApp(ctk.CTk):
                     _, success, message = event
                     self.is_syncing = False
                     self.sync_button.configure(state="normal", text="Jetzt synchronisieren")
-                    self._append_log(
-                        "Synchronisierung abgeschlossen."
-                        if success
-                        else "Synchronisierung fehlgeschlagen."
-                    )
+                    self._load_log_from_disk()
                     self._render_new_files()
                     if not success:
                         messagebox.showerror("Synchronisierung fehlgeschlagen", message, parent=self)
                 elif isinstance(event, tuple) and event[0] == "schedule_state":
-                    self._set_schedule_state(event[1])
+                    schedule_time = event[2] if len(event) > 2 else None
+                    self._set_schedule_state(event[1], schedule_time)
                 elif isinstance(event, tuple) and event[0] == "schedule_state_error":
                     self._show_schedule_state_error(event[1])
                 elif isinstance(event, tuple) and event[0] == "studip_check_result":
@@ -1510,7 +1651,7 @@ def main():
     args = parser.parse_args()
 
     if args.sync:
-        success, _ = run_sync(lambda _message: None)
+        success, _ = run_sync(lambda _message: None, notify=True)
         return 0 if success else 1
 
     ctk.set_appearance_mode("light")

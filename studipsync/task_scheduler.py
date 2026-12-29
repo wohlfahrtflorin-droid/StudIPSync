@@ -62,15 +62,39 @@ def create_daily_task(schedule_time, executable, script=None):
     _run_powershell(create_task_script(schedule_time, executable, script))
 
 
-def daily_task_is_enabled():
-    """Return whether the daily synchronization task is enabled."""
+def daily_task_state():
+    """Return whether the daily task is enabled and its configured HH:MM time."""
     task_name = _powershell_literal(TASK_NAME)
     result = _run_powershell(
         "$ErrorActionPreference = 'Stop'\n"
         f"$task = Get-ScheduledTask -TaskName {task_name} -ErrorAction SilentlyContinue\n"
-        "if ($task -and $task.State -ne 'Disabled') { 'true' } else { 'false' }"
+        "if ($task -and $task.State -ne 'Disabled') {\n"
+        "  $time = ''\n"
+        "  if ($task.Triggers -and $task.Triggers[0].StartBoundary) {\n"
+        "    $time = ([datetime]$task.Triggers[0].StartBoundary).ToString('HH:mm')\n"
+        "  }\n"
+        "  \"true|$time\"\n"
+        "} else {\n"
+        "  'false|'\n"
+        "}"
     )
-    return result.stdout.strip().lower() == "true"
+    output = result.stdout.strip()
+    if "|" in output:
+        enabled_raw, schedule_time = output.split("|", 1)
+        return enabled_raw.strip().lower() == "true", schedule_time.strip() or None
+    return output.lower() == "true", None
+
+
+def daily_task_is_enabled():
+    """Return whether the daily synchronization task is enabled."""
+    enabled, _ = daily_task_state()
+    return enabled
+
+
+def daily_task_time():
+    """Return the configured HH:MM time of the daily task, or None."""
+    _, schedule_time = daily_task_state()
+    return schedule_time
 
 
 def delete_daily_task():

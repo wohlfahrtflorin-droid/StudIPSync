@@ -10,6 +10,7 @@ Dieses Modul verbindet die drei Bausteine und legt die Synchronisationsrichtung
 fest: ausschließlich von Stud.IP nach Google Drive.
 """
 
+from datetime import datetime
 import os
 from pathlib import Path
 
@@ -69,6 +70,7 @@ def synchronize(project_dir=PROJECT_DIR, log=print):
 
     drive = DriveClient(project_dir, root_folder_id)
     state = SyncState(project_dir / "sync_state.json")
+    new_files = []
 
     for course_id, course_name in courses:
         log(f"Kurs: {course_name}")
@@ -144,11 +146,19 @@ def synchronize(project_dir=PROJECT_DIR, log=print):
                     "file_name": attributes["name"],
                     "drive_file_id": drive_file_id,
                     "studip_changed": attributes.get("chdate"),
+                    "synced_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 },
+            )
+            new_files.append(
+                {
+                    "course_name": course_name,
+                    "file_name": attributes["name"],
+                }
             )
             log(f"  Neu: {attributes['name']}")
 
     log("Synchronisation abgeschlossen. Richtung: Stud.IP -> Google Drive")
+    return new_files
 
 
 if __name__ == "__main__":
