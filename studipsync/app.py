@@ -49,25 +49,117 @@ APP_NAME = "Stud.IPSync"
 STUDIP_AUTO_CHECK_DELAY_MS = 700
 LOG_POLL_INTERVAL_MS = 1500
 COLORS = {
-    "background": "#f3f6f4",
-    "surface": "#ffffff",
-    "ink": "#18201b",
-    "ink_soft": "#3d4a42",
-    "muted": "#58665e",
-    "muted_light": "#7a8880",
-    "line": "#dfe6e1",
-    "divider": "#e5ebe7",
-    "input_bg": "#fafcfa",
-    "input_border": "#c5cfc9",
-    "track": "#eaf0ec",
-    "green": "#266347",
-    "green_dark": "#1c4d36",
-    "green_light": "#e7f2ec",
-    "log": "#f6f8f7",
-    "red_light": "#fdeaea",
-    "red": "#b3261e",
-    "red_hover": "#f8d4d4",
+    "background": ("#f6f5f0", "#111513"),
+    "surface": ("#ffffff", "#181e1b"),
+    "ink": ("#1b211e", "#edf2ef"),
+    "ink_soft": ("#3c4640", "#c4d0c9"),
+    "muted": ("#5c655f", "#8f9e95"),
+    "muted_light": ("#7d8680", "#6c7b73"),
+    "line": ("#e4e1d8", "#27312c"),
+    "divider": ("#eae7df", "#232c28"),
+    "input_bg": ("#faf9f6", "#131816"),
+    "input_border": ("#cdc9be", "#34423b"),
+    "track": ("#eeece5", "#202824"),
+    "green": ("#1f5a40", "#3aa070"),
+    "green_dark": ("#174531", "#2e845b"),
+    "green_light": ("#e7f1ec", "#1e352a"),
+    "log": ("#f8f7f3", "#131816"),
+    "red_light": ("#fdeaea", "#361e20"),
+    "red": ("#b3261e", "#e5736c"),
+    "red_hover": ("#f8d4d4", "#472528"),
 }
+
+
+def detect_windows_theme():
+    """Return 'dark' or 'light' matching the current Windows app theme."""
+    if sys.platform != "win32":
+        return "light"
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return "light" if value else "dark"
+    except OSError:
+        return "light"
+
+
+def resolve_theme_mode(directory):
+    """Read saved THEME_MODE from .env or fall back to Windows system theme."""
+    values = dotenv_values(Path(directory) / ".env")
+    saved = (values.get("THEME_MODE") or "").strip().lower()
+    if saved in ("light", "dark"):
+        return saved
+    return detect_windows_theme()
+
+
+def save_theme_mode(directory, mode):
+    """Persist user theme choice ('light' or 'dark') in .env."""
+    if mode not in ("light", "dark"):
+        return
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    set_key(str(directory / ".env"), "THEME_MODE", mode, quote_mode="always")
+
+
+def _theme_color(color, mode=None):
+    """Resolve a (light, dark) color pair to a single hex string for Tk widgets."""
+    if isinstance(color, tuple):
+        active = (mode or ctk.get_appearance_mode()).lower()
+        return color[1] if active == "dark" else color[0]
+    return color
+
+
+def _lerp_rgb(c0, c1, t):
+    t = max(0.0, min(1.0, t))
+    return (
+        round(c0[0] + (c1[0] - c0[0]) * t),
+        round(c0[1] + (c1[1] - c0[1]) * t),
+        round(c0[2] + (c1[2] - c0[2]) * t),
+    )
+
+
+def _remap_ui_icon_dark(image, kind):
+    """Create a smooth dark-mode variant from a light-background PNG icon."""
+    src = image.convert("RGBA")
+    dark_bg = (24, 30, 27)  # #181e1b
+    raw_pixels = (
+        src.get_flattened_data()
+        if hasattr(src, "get_flattened_data")
+        else src.getdata()
+    )
+    pixels = []
+    for r, g, b, a in raw_pixels:
+        if kind == "nav_active":
+            # Outer white (255,255,255) -> pill (233,241,236) -> green (47,107,79)
+            lum = (r + g + b) / 3.0
+            if lum >= 237.0:
+                t = (255.0 - lum) / (255.0 - 237.0)
+                nr, ng, nb = _lerp_rgb(dark_bg, (30, 53, 42), t)
+            else:
+                t = (237.0 - lum) / (237.0 - 77.7)
+                nr, ng, nb = _lerp_rgb((30, 53, 42), (72, 191, 136), t)
+        elif kind == "nav_inactive":
+            lum = (r + g + b) / 3.0
+            t = (255.0 - lum) / (255.0 - 106.0)
+            nr, ng, nb = _lerp_rgb(dark_bg, (156, 176, 165), t)
+        elif kind == "folder":
+            lum = (r + g + b) / 3.0
+            t = (255.0 - lum) / (255.0 - 77.7)
+            nr, ng, nb = _lerp_rgb(dark_bg, (62, 168, 118), t)
+        elif kind == "delete":
+            # White (255,255,255) -> Red (165,42,42); use green channel for crisp ramp
+            t = (255.0 - g) / (255.0 - 42.0)
+            nr, ng, nb = _lerp_rgb(dark_bg, (229, 115, 108), t)
+        else:
+            nr, ng, nb = r, g, b
+        pixels.append((nr, ng, nb, a))
+    out = Image.new("RGBA", src.size)
+    out.putdata(pixels)
+    return out
 
 
 def append_log(directory, message):
@@ -244,7 +336,8 @@ class StudIPSyncApp(ctk.CTk):
         self.studip_password_var.trace_add("write", self._on_studip_credentials_changed)
         self.files_search_var.trace_add("write", lambda *_args: self._render_new_files())
 
-        ctk.set_appearance_mode("light")
+        self._theme_mode = resolve_theme_mode(data_dir())
+        ctk.set_appearance_mode(self._theme_mode)
         ctk.set_default_color_theme("green")
 
         self._build_ui()
@@ -255,6 +348,7 @@ class StudIPSyncApp(ctk.CTk):
         self._check_for_updates()
         self.after_idle(self._center_window)
         self._show_page("overview")
+        self._update_theme_toggle_ui()
         self._event_queue_after_id = self.after(100, self._process_events)
         self._log_poll_after_id = self.after(
             LOG_POLL_INTERVAL_MS, self._poll_external_updates
@@ -346,12 +440,20 @@ class StudIPSyncApp(ctk.CTk):
             return "break"
         return None
 
-    def _load_image(self, path, size):
+    def _load_image(self, path, size, dark_kind=None):
         with Image.open(path) as image:
-            return ctk.CTkImage(light_image=image.copy(), size=size)
+            light_img = image.copy()
+            dark_img = (
+                _remap_ui_icon_dark(light_img, dark_kind)
+                if dark_kind
+                else light_img
+            )
+            return ctk.CTkImage(
+                light_image=light_img, dark_image=dark_img, size=size
+            )
 
-    def _load_ui_image(self, name, size):
-        return self._load_image(ui_asset_path(name), size)
+    def _load_ui_image(self, name, size, dark_kind=None):
+        return self._load_image(ui_asset_path(name), size, dark_kind=dark_kind)
 
     def _bind_entry_focus(self, entry):
         """Highlight input border in brand green while focused."""
@@ -401,21 +503,21 @@ class StudIPSyncApp(ctk.CTk):
 
         self._nav_images = {
             "overview": {
-                True: self._load_ui_image("nav-overview-active.png", (42, 42)),
-                False: self._load_ui_image("nav-overview-inactive.png", (42, 42)),
+                True: self._load_ui_image("nav-overview-active.png", (42, 42), "nav_active"),
+                False: self._load_ui_image("nav-overview-inactive.png", (42, 42), "nav_inactive"),
             },
             "account": {
-                True: self._load_ui_image("nav-account-active.png", (42, 42)),
-                False: self._load_ui_image("nav-account-inactive.png", (42, 42)),
+                True: self._load_ui_image("nav-account-active.png", (42, 42), "nav_active"),
+                False: self._load_ui_image("nav-account-inactive.png", (42, 42), "nav_inactive"),
             },
             "files": {
-                True: self._load_ui_image("nav-files-active.png", (42, 42)),
-                False: self._load_ui_image("nav-files-inactive.png", (42, 42)),
+                True: self._load_ui_image("nav-files-active.png", (42, 42), "nav_active"),
+                False: self._load_ui_image("nav-files-inactive.png", (42, 42), "nav_inactive"),
             },
         }
         self._brand_image = self._load_image(asset_path("icon-64.png"), (30, 30))
-        self._folder_image = self._load_ui_image("folder-button.png", (42, 42))
-        self._delete_image = self._load_ui_image("delete-button.png", (42, 42))
+        self._folder_image = self._load_ui_image("folder-button.png", (42, 42), "folder")
+        self._delete_image = self._load_ui_image("delete-button.png", (42, 42), "delete")
 
         self._build_sidebar()
 
@@ -521,6 +623,20 @@ class StudIPSyncApp(ctk.CTk):
             self.nav_rows[page] = nav_row
             self.nav_indicators[page] = indicator
 
+        self.theme_toggle = ctk.CTkButton(
+            self.sidebar,
+            text="☾",
+            width=44,
+            height=40,
+            corner_radius=8,
+            fg_color="transparent",
+            hover_color=COLORS["green_light"],
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Segoe UI", size=16),
+            command=self._toggle_theme,
+        )
+        self.theme_toggle.grid(row=3, column=0, sticky="sw", padx=12, pady=(0, 6))
+
         self.sidebar_toggle = ctk.CTkButton(
             self.sidebar,
             text="›",
@@ -533,7 +649,7 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=22),
             command=self._toggle_sidebar,
         )
-        self.sidebar_toggle.grid(row=3, column=0, sticky="sw", padx=12, pady=16)
+        self.sidebar_toggle.grid(row=4, column=0, sticky="sw", padx=12, pady=(0, 16))
 
     def _build_overview_page(self, overview):
         overview.grid_rowconfigure(4, weight=1)
@@ -787,10 +903,7 @@ class StudIPSyncApp(ctk.CTk):
             wrap="word",
         )
         self.log_box.grid(row=1, column=0, sticky="nsew", padx=20, pady=(0, 18))
-        self.log_box._textbox.tag_configure("timestamp", foreground=COLORS["muted_light"])
-        self.log_box._textbox.tag_configure("new_file", foreground=COLORS["green"])
-        self.log_box._textbox.tag_configure("error", foreground=COLORS["red"])
-        self.log_box._textbox.tag_configure("normal", foreground=COLORS["ink_soft"])
+        self._apply_log_theme_tags()
         self._set_log_box_text(DEFAULT_LOG_TEXT)
         self._last_log_signature = None
         self._last_state_signature = None
@@ -1114,25 +1227,7 @@ class StudIPSyncApp(ctk.CTk):
             border_width=0,
         )
         self.files_box.grid(row=0, column=0, sticky="nsew", padx=20, pady=18)
-        self.files_box._textbox.tag_configure(
-            "date",
-            foreground=COLORS["green"],
-            font=("Segoe UI", 11, "bold"),
-            spacing1=8,
-            spacing3=4,
-        )
-        self.files_box._textbox.tag_configure(
-            "file",
-            foreground=COLORS["ink"],
-            font=("Segoe UI", 10),
-            spacing1=2,
-            spacing3=2,
-        )
-        self.files_box._textbox.tag_configure(
-            "course",
-            foreground=COLORS["muted"],
-            font=("Segoe UI", 9),
-        )
+        self._apply_files_theme_tags()
         self.files_empty_label = ctk.CTkLabel(
             files_card,
             text="Noch keine neuen Dateien synchronisiert.",
@@ -1144,6 +1239,65 @@ class StudIPSyncApp(ctk.CTk):
     # ------------------------------------------------------------------
     # Navigation & Display Helpers
     # ------------------------------------------------------------------
+
+    def _apply_log_theme_tags(self):
+        tb = self.log_box._textbox
+        tb.tag_configure("timestamp", foreground=_theme_color(COLORS["muted_light"], self._theme_mode))
+        tb.tag_configure("new_file", foreground=_theme_color(COLORS["green"], self._theme_mode))
+        tb.tag_configure("error", foreground=_theme_color(COLORS["red"], self._theme_mode))
+        tb.tag_configure("normal", foreground=_theme_color(COLORS["ink_soft"], self._theme_mode))
+
+    def _apply_files_theme_tags(self):
+        tb = self.files_box._textbox
+        tb.tag_configure(
+            "date",
+            foreground=_theme_color(COLORS["green"], self._theme_mode),
+            font=("Segoe UI", 11, "bold"),
+            spacing1=8,
+            spacing3=4,
+        )
+        tb.tag_configure(
+            "file",
+            foreground=_theme_color(COLORS["ink"], self._theme_mode),
+            font=("Segoe UI", 10),
+            spacing1=2,
+            spacing3=2,
+        )
+        tb.tag_configure(
+            "course",
+            foreground=_theme_color(COLORS["muted"], self._theme_mode),
+            font=("Segoe UI", 9),
+        )
+
+    def _update_theme_toggle_ui(self):
+        is_dark = self._theme_mode == "dark"
+        if self.sidebar_expanded:
+            self.theme_toggle.configure(
+                text="☀  Hellmodus" if is_dark else "☾  Dunkelmodus",
+                width=180,
+                anchor="w",
+                font=ctk.CTkFont(family="Segoe UI", size=12),
+            )
+            self.theme_toggle.grid_configure(padx=16)
+        else:
+            self.theme_toggle.configure(
+                text="☀" if is_dark else "☾",
+                width=44,
+                anchor="center",
+                font=ctk.CTkFont(family="Segoe UI", size=16),
+            )
+            self.theme_toggle.grid_configure(padx=12)
+
+    def _toggle_theme(self):
+        self._theme_mode = "light" if self._theme_mode == "dark" else "dark"
+        ctk.set_appearance_mode(self._theme_mode)
+        self._apply_log_theme_tags()
+        self._apply_files_theme_tags()
+        self._update_theme_toggle_ui()
+        try:
+            save_theme_mode(data_dir(), self._theme_mode)
+        except OSError:
+            pass
 
     def _set_target_switcher_ui(self, target):
         is_local = target == "local"
@@ -1334,6 +1488,7 @@ class StudIPSyncApp(ctk.CTk):
             anchor="center",
         )
         self.sidebar_toggle.grid_configure(padx=16 if self.sidebar_expanded else 12)
+        self._update_theme_toggle_ui()
         self._update_navigation()
 
     def _render_new_files(self):
@@ -2222,7 +2377,6 @@ def main():
         success, _ = run_sync(lambda _message: None, notify=True)
         return 0 if success else 1
 
-    ctk.set_appearance_mode("light")
     app = StudIPSyncApp()
     app.mainloop()
     return 0
