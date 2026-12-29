@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $projectRoot
@@ -20,6 +20,7 @@ if (-not (Test-Path $credentials)) {
     --onefile `
     --name StudIPSync `
     --icon (Join-Path $projectRoot "assets\studipsync.ico") `
+    --manifest (Join-Path $PSScriptRoot "StudIPSync.manifest") `
     --collect-all customtkinter `
     --add-data "$credentials;." `
     --add-data "$(Join-Path $projectRoot 'assets');assets" `

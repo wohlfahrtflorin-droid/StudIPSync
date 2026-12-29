@@ -26,3 +26,4 @@ StudIPSync.spec
 !.vscode/launch.json
 .DS_Store
 Thumbs.db
+.wrangler/

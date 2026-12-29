@@ -49,19 +49,24 @@ APP_NAME = "Stud.IPSync"
 STUDIP_AUTO_CHECK_DELAY_MS = 700
 LOG_POLL_INTERVAL_MS = 1500
 COLORS = {
-    "background": "#f8f9f8",
+    "background": "#f3f6f4",
     "surface": "#ffffff",
-    "ink": "#202622",
-    "muted": "#657069",
-    "line": "#dee4df",
-    "input_border": "#b8c4bc",
-    "green": "#2f6b4f",
-    "green_dark": "#1f513a",
-    "green_light": "#e9f1ec",
-    "log": "#f8f9f8",
-    "red_light": "#fde3e3",
-    "red": "#a52a2a",
-    "red_hover": "#f8caca",
+    "ink": "#18201b",
+    "ink_soft": "#3d4a42",
+    "muted": "#58665e",
+    "muted_light": "#7a8880",
+    "line": "#dfe6e1",
+    "divider": "#e5ebe7",
+    "input_bg": "#fafcfa",
+    "input_border": "#c5cfc9",
+    "track": "#eaf0ec",
+    "green": "#266347",
+    "green_dark": "#1c4d36",
+    "green_light": "#e7f2ec",
+    "log": "#f6f8f7",
+    "red_light": "#fdeaea",
+    "red": "#b3261e",
+    "red_hover": "#f8d4d4",
 }
 
 
@@ -201,8 +206,8 @@ class StudIPSyncApp(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title(APP_NAME)
-        self.geometry("860x680")
-        self.minsize(780, 620)
+        self.geometry("880x690")
+        self.minsize(800, 630)
         self.resizable(True, True)
         self.configure(fg_color=COLORS["background"])
         self._set_window_icon()
@@ -301,8 +306,8 @@ class StudIPSyncApp(ctk.CTk):
         work_height = work_bottom - work_top
         max_width = max(1, work_width)
         max_height = max(1, work_height)
-        min_width = min(780, max_width)
-        min_height = min(620, max_height)
+        min_width = min(800, max_width)
+        min_height = min(630, max_height)
         target.minsize(min_width, min_height)
         target.maxsize(max_width, max_height)
 
@@ -348,6 +353,38 @@ class StudIPSyncApp(ctk.CTk):
     def _load_ui_image(self, name, size):
         return self._load_image(ui_asset_path(name), size)
 
+    def _bind_entry_focus(self, entry):
+        """Highlight input border in brand green while focused."""
+        entry.bind(
+            "<FocusIn>",
+            lambda _e: entry.configure(
+                border_color=COLORS["green"], border_width=2, fg_color=COLORS["surface"]
+            ),
+            add="+",
+        )
+        entry.bind(
+            "<FocusOut>",
+            lambda _e: entry.configure(
+                border_color=COLORS["input_border"],
+                border_width=2,
+                fg_color=COLORS["input_bg"],
+            ),
+            add="+",
+        )
+
+    def _make_card(self, parent, **grid_kwargs):
+        """Create a crisp white surface card with complete rounded border."""
+        card = ctk.CTkFrame(
+            parent,
+            corner_radius=14,
+            fg_color=COLORS["surface"],
+            border_width=2,
+            border_color=COLORS["line"],
+        )
+        card.grid(**grid_kwargs)
+        card.grid_columnconfigure(0, weight=1)
+        return card
+
     # ------------------------------------------------------------------
     # UI Construction
     # ------------------------------------------------------------------
@@ -364,28 +401,28 @@ class StudIPSyncApp(ctk.CTk):
 
         self._nav_images = {
             "overview": {
-                True: self._load_ui_image("nav-overview-active.png", (44, 44)),
-                False: self._load_ui_image("nav-overview-inactive.png", (44, 44)),
+                True: self._load_ui_image("nav-overview-active.png", (42, 42)),
+                False: self._load_ui_image("nav-overview-inactive.png", (42, 42)),
             },
             "account": {
-                True: self._load_ui_image("nav-account-active.png", (44, 44)),
-                False: self._load_ui_image("nav-account-inactive.png", (44, 44)),
+                True: self._load_ui_image("nav-account-active.png", (42, 42)),
+                False: self._load_ui_image("nav-account-inactive.png", (42, 42)),
             },
             "files": {
-                True: self._load_ui_image("nav-files-active.png", (44, 44)),
-                False: self._load_ui_image("nav-files-inactive.png", (44, 44)),
+                True: self._load_ui_image("nav-files-active.png", (42, 42)),
+                False: self._load_ui_image("nav-files-inactive.png", (42, 42)),
             },
         }
         self._brand_image = self._load_image(asset_path("icon-64.png"), (30, 30))
-        self._folder_image = self._load_ui_image("folder-button.png", (44, 44))
-        self._delete_image = self._load_ui_image("delete-button.png", (44, 44))
+        self._folder_image = self._load_ui_image("folder-button.png", (42, 42))
+        self._delete_image = self._load_ui_image("delete-button.png", (42, 42))
 
         self._build_sidebar()
 
         self.pages = {}
         for page in ("overview", "account", "files"):
             frame = ctk.CTkFrame(self.content, fg_color="transparent", corner_radius=0)
-            frame.grid(row=0, column=2, sticky="nsew", padx=(24, 32), pady=(32, 28))
+            frame.grid(row=0, column=2, sticky="nsew", padx=(28, 32), pady=(30, 28))
             frame.grid_columnconfigure(0, weight=1)
             self.pages[page] = frame
             frame.grid_remove()
@@ -396,7 +433,7 @@ class StudIPSyncApp(ctk.CTk):
 
     def _build_sidebar(self):
         self.sidebar = ctk.CTkFrame(
-            self.content, fg_color=COLORS["surface"], corner_radius=0, width=64
+            self.content, fg_color=COLORS["surface"], corner_radius=0, width=68
         )
         self.sidebar.grid(row=0, column=0, sticky="nsw")
         self.sidebar.grid_propagate(False)
@@ -404,14 +441,14 @@ class StudIPSyncApp(ctk.CTk):
         self.sidebar.grid_rowconfigure(2, weight=1)
 
         self.sidebar_divider = ctk.CTkFrame(
-            self.content, fg_color=COLORS["line"], corner_radius=0, width=1
+            self.content, fg_color=COLORS["divider"], corner_radius=0, width=1
         )
         self.sidebar_divider.grid(row=0, column=1, sticky="ns")
 
         self.brand_frame = ctk.CTkFrame(
-            self.sidebar, fg_color="transparent", corner_radius=0, width=44, height=60
+            self.sidebar, fg_color="transparent", corner_radius=0, width=44, height=58
         )
-        self.brand_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=(22, 24))
+        self.brand_frame.grid(row=0, column=0, sticky="ew", padx=12, pady=(22, 22))
         self.brand_frame.grid_propagate(False)
         self.brand_frame.grid_columnconfigure(0, weight=0)
         self.brand_image_label = ctk.CTkLabel(
@@ -426,7 +463,7 @@ class StudIPSyncApp(ctk.CTk):
             self.brand_copy,
             text=APP_NAME,
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=17, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         self.brand_subtitle_label = ctk.CTkLabel(
             self.brand_copy,
@@ -438,7 +475,7 @@ class StudIPSyncApp(ctk.CTk):
         self.brand_copy.grid_remove()
 
         self.navigation = ctk.CTkFrame(
-            self.sidebar, fg_color="transparent", corner_radius=0, width=64
+            self.sidebar, fg_color="transparent", corner_radius=0, width=68
         )
         self.navigation.grid(row=1, column=0, sticky="new")
         self.navigation.grid_propagate(False)
@@ -454,15 +491,15 @@ class StudIPSyncApp(ctk.CTk):
         }
         for row, (page, _label) in enumerate(self.page_labels.items()):
             nav_row = ctk.CTkFrame(
-                self.navigation, fg_color="transparent", corner_radius=0, width=64, height=44
+                self.navigation, fg_color="transparent", corner_radius=0, width=68, height=44
             )
             nav_row.grid(row=row, column=0, sticky="ew", pady=(0, 8))
             nav_row.grid_propagate(False)
             nav_row.grid_columnconfigure(1, weight=1)
             indicator = ctk.CTkFrame(
-                nav_row, fg_color="transparent", corner_radius=0, width=3, height=44
+                nav_row, fg_color="transparent", corner_radius=2, width=3, height=36
             )
-            indicator.grid(row=0, column=0, sticky="nsw")
+            indicator.grid(row=0, column=0, sticky="w", pady=4)
             button = ctk.CTkButton(
                 nav_row,
                 text="",
@@ -472,31 +509,31 @@ class StudIPSyncApp(ctk.CTk):
                 border_spacing=0,
                 width=44,
                 height=44,
-                corner_radius=6,
+                corner_radius=8,
                 fg_color="transparent",
                 hover_color=COLORS["green_light"],
                 text_color=COLORS["muted"],
-                font=ctk.CTkFont(family="Segoe UI", size=12),
+                font=ctk.CTkFont(family="Segoe UI", size=13),
                 command=lambda selected_page=page: self._show_page(selected_page),
             )
-            button.grid(row=0, column=1, sticky="ew", padx=(7, 10))
+            button.grid(row=0, column=1, sticky="ew", padx=(9, 12))
             self.page_buttons[page] = button
             self.nav_rows[page] = nav_row
             self.nav_indicators[page] = indicator
 
         self.sidebar_toggle = ctk.CTkButton(
             self.sidebar,
-            text=">",
+            text="›",
             width=44,
-            height=44,
-            corner_radius=6,
+            height=40,
+            corner_radius=8,
             fg_color="transparent",
             hover_color=COLORS["green_light"],
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Segoe UI", size=20),
+            font=ctk.CTkFont(family="Segoe UI", size=22),
             command=self._toggle_sidebar,
         )
-        self.sidebar_toggle.grid(row=3, column=0, sticky="sw", padx=10, pady=16)
+        self.sidebar_toggle.grid(row=3, column=0, sticky="sw", padx=12, pady=16)
 
     def _build_overview_page(self, overview):
         overview.grid_rowconfigure(4, weight=1)
@@ -509,7 +546,7 @@ class StudIPSyncApp(ctk.CTk):
             overview_heading,
             text="Synchronisierung",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=25, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=24, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         self.overview_subtitle_label = ctk.CTkLabel(
             overview_heading,
@@ -517,16 +554,16 @@ class StudIPSyncApp(ctk.CTk):
             text_color=COLORS["muted"],
             font=ctk.CTkFont(family="Segoe UI", size=13),
         )
-        self.overview_subtitle_label.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.overview_subtitle_label.grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.open_target_button = ctk.CTkButton(
             overview_heading,
             text="Zielordner öffnen",
-            width=136,
+            width=142,
             height=36,
             corner_radius=18,
             fg_color=COLORS["surface"],
             hover_color=COLORS["green_light"],
-            border_width=1,
+            border_width=2,
             border_color=COLORS["line"],
             text_color=COLORS["ink"],
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
@@ -539,7 +576,7 @@ class StudIPSyncApp(ctk.CTk):
             overview,
             corner_radius=12,
             fg_color=COLORS["green_light"],
-            border_width=1,
+            border_width=2,
             border_color=COLORS["green"],
         )
         self.update_banner.grid(row=1, column=0, sticky="ew", pady=(16, 0))
@@ -551,20 +588,20 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             anchor="w",
         )
-        self.update_banner_label.grid(row=0, column=0, sticky="ew", padx=(16, 12), pady=10)
+        self.update_banner_label.grid(row=0, column=0, sticky="ew", padx=(16, 12), pady=11)
         self.update_action_button = ctk.CTkButton(
             self.update_banner,
             text="Update installieren",
-            width=148,
+            width=150,
             height=32,
             corner_radius=16,
             fg_color=COLORS["green"],
             hover_color=COLORS["green_dark"],
-            text_color="white",
+            text_color="#ffffff",
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._start_update,
         )
-        self.update_action_button.grid(row=0, column=1, sticky="e", padx=(0, 12), pady=8)
+        self.update_action_button.grid(row=0, column=1, sticky="e", padx=(0, 12), pady=9)
         self.update_banner.grid_remove()
 
         # 3-Card Status Strip
@@ -573,32 +610,26 @@ class StudIPSyncApp(ctk.CTk):
         stats_row.grid_columnconfigure((0, 1, 2), weight=1, uniform="stats")
 
         def make_stat_card(col, title):
-            card = ctk.CTkFrame(
-                stats_row,
-                corner_radius=12,
-                fg_color=COLORS["surface"],
-                border_width=1,
-                border_color=COLORS["line"],
+            pad_left = 0 if col == 0 else 7
+            pad_right = 0 if col == 2 else 7
+            card = self._make_card(
+                stats_row, row=0, column=col, sticky="nsew", padx=(pad_left, pad_right)
             )
-            pad_left = 0 if col == 0 else 6
-            pad_right = 0 if col == 2 else 6
-            card.grid(row=0, column=col, sticky="nsew", padx=(pad_left, pad_right))
-            card.grid_columnconfigure(0, weight=1)
             ctk.CTkLabel(
                 card,
                 text=title.upper(),
-                text_color=COLORS["muted"],
+                text_color=COLORS["muted_light"],
                 font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
                 anchor="w",
-            ).grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 2))
+            ).grid(row=0, column=0, sticky="ew", padx=16, pady=(13, 3))
             value_label = ctk.CTkLabel(
                 card,
                 text="—",
                 text_color=COLORS["ink"],
-                font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
+                font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
                 anchor="w",
             )
-            value_label.grid(row=1, column=0, sticky="ew", padx=14)
+            value_label.grid(row=1, column=0, sticky="ew", padx=16)
             sub_label = ctk.CTkLabel(
                 card,
                 text="",
@@ -606,7 +637,7 @@ class StudIPSyncApp(ctk.CTk):
                 font=ctk.CTkFont(family="Segoe UI", size=11),
                 anchor="w",
             )
-            sub_label.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 12))
+            sub_label.grid(row=2, column=0, sticky="ew", padx=16, pady=(1, 13))
             return value_label, sub_label
 
         self.stat_target_value, self.stat_target_sub = make_stat_card(0, "Speicherziel")
@@ -614,15 +645,7 @@ class StudIPSyncApp(ctk.CTk):
         self.stat_auto_value, self.stat_auto_sub = make_stat_card(2, "Automatik")
 
         # Main Sync + Schedule Card
-        actions = ctk.CTkFrame(
-            overview,
-            corner_radius=14,
-            fg_color=COLORS["surface"],
-            border_width=1,
-            border_color=COLORS["line"],
-        )
-        actions.grid(row=3, column=0, sticky="ew", pady=(18, 0))
-        actions.grid_columnconfigure(0, weight=1)
+        actions = self._make_card(overview, row=3, column=0, sticky="ew", pady=(16, 0))
 
         manual_sync = ctk.CTkFrame(actions, fg_color="transparent", corner_radius=0)
         manual_sync.grid(row=0, column=0, sticky="ew", padx=20, pady=18)
@@ -636,12 +659,12 @@ class StudIPSyncApp(ctk.CTk):
         self.sync_button = ctk.CTkButton(
             manual_sync,
             text="Jetzt synchronisieren",
-            width=174,
+            width=182,
             height=40,
             corner_radius=20,
             fg_color=COLORS["green"],
             hover_color=COLORS["green_dark"],
-            text_color="white",
+            text_color="#ffffff",
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             command=self._start_sync,
         )
@@ -670,34 +693,37 @@ class StudIPSyncApp(ctk.CTk):
         self.sync_progress_bar.set(0)
         self.progress_frame.grid_remove()
 
-        ctk.CTkFrame(actions, fg_color=COLORS["line"], corner_radius=0, height=1).grid(
-            row=2, column=0, sticky="ew"
+        ctk.CTkFrame(actions, fg_color=COLORS["divider"], corner_radius=0, height=1).grid(
+            row=2, column=0, sticky="ew", padx=1
         )
 
         schedule_controls = ctk.CTkFrame(actions, fg_color="transparent", corner_radius=0)
-        schedule_controls.grid(row=3, column=0, sticky="ew", padx=20, pady=16)
+        schedule_controls.grid(row=3, column=0, sticky="ew", padx=20, pady=15)
         schedule_controls.grid_columnconfigure(4, weight=1)
         ctk.CTkLabel(
             schedule_controls,
             text="Täglich um",
-            text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=13),
+            text_color=COLORS["ink_soft"],
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
         ).grid(row=0, column=0, sticky="w", padx=(0, 12))
         self.time_entry = ctk.CTkEntry(
             schedule_controls,
-            width=86,
+            width=84,
             height=36,
             corner_radius=8,
+            border_width=2,
             placeholder_text="08:00",
-            fg_color=COLORS["surface"],
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["input_border"],
             text_color=COLORS["ink"],
+            justify="center",
             font=ctk.CTkFont(family="Segoe UI", size=13),
         )
         self.time_entry.insert(0, "08:00")
         self.time_entry.grid(row=0, column=1, sticky="w")
-        self.time_entry.bind("<Return>", self._on_schedule_time_changed)
-        self.time_entry.bind("<FocusOut>", self._on_schedule_time_changed)
+        self._bind_entry_focus(self.time_entry)
+        self.time_entry.bind("<Return>", self._on_schedule_time_changed, add="+")
+        self.time_entry.bind("<FocusOut>", self._on_schedule_time_changed, add="+")
 
         self.schedule_toggle = ctk.CTkSwitch(
             schedule_controls,
@@ -709,31 +735,23 @@ class StudIPSyncApp(ctk.CTk):
             fg_color=COLORS["input_border"],
             button_color=COLORS["surface"],
             button_hover_color=COLORS["line"],
-            switch_width=36,
-            switch_height=20,
-            width=36,
-            height=20,
+            switch_width=38,
+            switch_height=22,
+            width=38,
+            height=22,
             command=self._toggle_schedule,
         )
-        self.schedule_toggle.grid(row=0, column=2, sticky="w", padx=(34, 0))
+        self.schedule_toggle.grid(row=0, column=2, sticky="w", padx=(28, 0))
         self.schedule_status_label = ctk.CTkLabel(
             schedule_controls,
             text="Deaktiviert",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Segoe UI", size=12),
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
         )
-        self.schedule_status_label.grid(row=0, column=3, sticky="w", padx=(12, 0))
+        self.schedule_status_label.grid(row=0, column=3, sticky="w", padx=(10, 0))
 
         # Activity Log Card
-        log_card = ctk.CTkFrame(
-            overview,
-            corner_radius=14,
-            fg_color=COLORS["surface"],
-            border_width=1,
-            border_color=COLORS["line"],
-        )
-        log_card.grid(row=4, column=0, sticky="nsew", pady=(18, 0))
-        log_card.grid_columnconfigure(0, weight=1)
+        log_card = self._make_card(overview, row=4, column=0, sticky="nsew", pady=(16, 0))
         log_card.grid_rowconfigure(1, weight=1)
 
         log_header = ctk.CTkFrame(log_card, fg_color="transparent", corner_radius=0)
@@ -748,28 +766,32 @@ class StudIPSyncApp(ctk.CTk):
         ctk.CTkButton(
             log_header,
             text="Leeren",
-            width=64,
-            height=26,
-            corner_radius=6,
-            fg_color="transparent",
+            width=66,
+            height=28,
+            corner_radius=8,
+            fg_color=COLORS["track"],
             hover_color=COLORS["green_light"],
-            text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Segoe UI", size=12),
+            text_color=COLORS["ink_soft"],
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._clear_log_view,
         ).grid(row=0, column=1, sticky="e")
 
         self.log_box = ctk.CTkTextbox(
             log_card,
-            corner_radius=8,
+            corner_radius=10,
             fg_color=COLORS["log"],
-            text_color=COLORS["muted"],
+            text_color=COLORS["ink_soft"],
+            border_width=2,
+            border_color=COLORS["divider"],
             font=ctk.CTkFont(family="Consolas", size=12),
             wrap="word",
-            border_width=0,
         )
         self.log_box.grid(row=1, column=0, sticky="nsew", padx=20, pady=(0, 18))
-        self.log_box.insert("end", DEFAULT_LOG_TEXT)
-        self.log_box.configure(state="disabled")
+        self.log_box._textbox.tag_configure("timestamp", foreground=COLORS["muted_light"])
+        self.log_box._textbox.tag_configure("new_file", foreground=COLORS["green"])
+        self.log_box._textbox.tag_configure("error", foreground=COLORS["red"])
+        self.log_box._textbox.tag_configure("normal", foreground=COLORS["ink_soft"])
+        self._set_log_box_text(DEFAULT_LOG_TEXT)
         self._last_log_signature = None
         self._last_state_signature = None
 
@@ -780,105 +802,113 @@ class StudIPSyncApp(ctk.CTk):
             account_heading,
             text="Konto & Verbindung",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=25, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=24, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             account_heading,
             text="Stud.IP-Zugang, Speicherziel und App-Einstellungen verwalten.",
             text_color=COLORS["muted"],
             font=ctk.CTkFont(family="Segoe UI", size=13),
-        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=1, column=0, sticky="w", pady=(4, 0))
 
         # Stud.IP Card
-        studip_card = ctk.CTkFrame(
-            account,
-            corner_radius=14,
-            fg_color=COLORS["surface"],
-            border_width=1,
-            border_color=COLORS["line"],
-        )
-        studip_card.grid(row=1, column=0, sticky="ew", pady=(18, 0))
-        studip_card.grid_columnconfigure(0, weight=1)
+        studip_card = self._make_card(account, row=1, column=0, sticky="ew", pady=(18, 0))
         studip_heading = ctk.CTkFrame(studip_card, fg_color="transparent", corner_radius=0)
         studip_heading.grid(row=0, column=0, sticky="ew", padx=20, pady=(18, 12))
-        studip_heading.grid_columnconfigure(1, weight=1)
+        studip_heading.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             studip_heading,
             text="Stud.IP",
             text_color=COLORS["ink"],
             font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
+
+        self.studip_status_pill = ctk.CTkFrame(
+            studip_heading, fg_color=COLORS["track"], corner_radius=12
+        )
+        self.studip_status_pill.grid(row=0, column=1, sticky="e")
         self.studip_status_label = ctk.CTkLabel(
-            studip_heading,
+            self.studip_status_pill,
             text="",
             text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             anchor="e",
         )
-        self.studip_status_label.grid(row=0, column=1, sticky="e", padx=(12, 0))
+        self.studip_status_label.grid(row=0, column=0, padx=10, pady=3)
+        self.studip_status_pill.grid_remove()
 
         credentials = ctk.CTkFrame(studip_card, fg_color="transparent", corner_radius=0)
-        credentials.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 18))
-        credentials.grid_columnconfigure((0, 1), weight=1, uniform="account-fields")
+        credentials.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 20))
+        credentials.grid_columnconfigure(0, weight=1, uniform="cred-cols")
+        credentials.grid_columnconfigure(1, weight=1, uniform="cred-cols")
+
         ctk.CTkLabel(
             credentials,
             text="Stud.IP-Kennung",
-            text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-        ).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 6))
+            text_color=COLORS["ink_soft"],
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+        ).grid(row=0, column=0, sticky="w", padx=(0, 10), pady=(0, 6))
         ctk.CTkLabel(
             credentials,
             text="Stud.IP-Passwort",
-            text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-        ).grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 6))
+            text_color=COLORS["ink_soft"],
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+        ).grid(row=0, column=1, sticky="w", padx=(10, 0), pady=(0, 6))
 
         self.setup_username_entry = ctk.CTkEntry(
             credentials,
+            width=0,
             height=42,
             corner_radius=8,
+            border_width=2,
             textvariable=self.studip_username_var,
-            fg_color=COLORS["surface"],
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["input_border"],
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=14),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
         )
-        self.setup_username_entry.grid(row=1, column=0, sticky="ew", padx=(0, 8))
+        self.setup_username_entry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+        self._bind_entry_focus(self.setup_username_entry)
 
         pw_wrapper = ctk.CTkFrame(credentials, fg_color="transparent", corner_radius=0)
-        pw_wrapper.grid(row=1, column=1, sticky="ew", padx=(8, 0))
+        pw_wrapper.grid(row=1, column=1, sticky="ew", padx=(10, 0))
         pw_wrapper.grid_columnconfigure(0, weight=1)
+        pw_wrapper.grid_columnconfigure(1, weight=0)
         self.setup_password_entry = ctk.CTkEntry(
             pw_wrapper,
+            width=0,
             height=42,
             corner_radius=8,
+            border_width=2,
             show="•",
             textvariable=self.studip_password_var,
-            fg_color=COLORS["surface"],
+            fg_color=COLORS["input_bg"],
             border_color=COLORS["input_border"],
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=14),
+            font=ctk.CTkFont(family="Segoe UI", size=13),
         )
-        self.setup_password_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.setup_password_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self._bind_entry_focus(self.setup_password_entry)
+
         self.password_toggle_button = ctk.CTkButton(
             pw_wrapper,
             text="Zeigen",
-            width=64,
+            width=74,
             height=42,
             corner_radius=8,
-            fg_color=COLORS["log"],
+            fg_color=COLORS["surface"],
             hover_color=COLORS["green_light"],
-            border_width=1,
+            border_width=2,
             border_color=COLORS["input_border"],
-            text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            text_color=COLORS["ink_soft"],
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._toggle_password_visibility,
         )
         self.password_toggle_button.grid(row=0, column=1, sticky="e")
 
         for entry in (self.setup_username_entry, self.setup_password_entry):
-            entry.bind("<Return>", self._on_studip_entry_submit)
-            entry.bind("<FocusOut>", self._on_studip_entry_focus_out)
+            entry.bind("<Return>", self._on_studip_entry_submit, add="+")
+            entry.bind("<FocusOut>", self._on_studip_entry_focus_out, add="+")
 
         self.studip_status_detail_label = ctk.CTkLabel(
             studip_card,
@@ -887,25 +917,17 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=12),
             anchor="w",
             justify="left",
-            wraplength=540,
+            wraplength=560,
         )
         self.studip_status_detail_label.grid(
-            row=2, column=0, sticky="ew", padx=20, pady=(0, 14)
+            row=2, column=0, sticky="ew", padx=20, pady=(0, 16)
         )
         self.studip_status_detail_label.grid_remove()
 
-        # Target Card
-        drive_card = ctk.CTkFrame(
-            account,
-            corner_radius=14,
-            fg_color=COLORS["surface"],
-            border_width=1,
-            border_color=COLORS["line"],
-        )
-        drive_card.grid(row=2, column=0, sticky="ew", pady=(18, 0))
-        drive_card.grid_columnconfigure(0, weight=1)
+        # Target Card with custom high-contrast pill switcher
+        drive_card = self._make_card(account, row=2, column=0, sticky="ew", pady=(16, 0))
         target_heading = ctk.CTkFrame(drive_card, fg_color="transparent", corner_radius=0)
-        target_heading.grid(row=0, column=0, sticky="ew", padx=20, pady=(18, 14))
+        target_heading.grid(row=0, column=0, sticky="ew", padx=20, pady=(18, 12))
         target_heading.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             target_heading,
@@ -913,37 +935,56 @@ class StudIPSyncApp(ctk.CTk):
             text_color=COLORS["ink"],
             font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
-        self.target_switcher = ctk.CTkSegmentedButton(
+
+        switcher_track = ctk.CTkFrame(
             target_heading,
-            values=["Google Drive", "Lokaler Ordner"],
+            fg_color=COLORS["track"],
+            corner_radius=10,
+            border_width=0,
+        )
+        switcher_track.grid(row=0, column=1, sticky="e")
+        self.target_drive_button = ctk.CTkButton(
+            switcher_track,
+            text="Google Drive",
+            width=114,
             height=30,
             corner_radius=8,
-            fg_color=COLORS["line"],
-            selected_color=COLORS["green"],
-            selected_hover_color=COLORS["green_dark"],
-            unselected_color=COLORS["log"],
-            unselected_hover_color=COLORS["green_light"],
-            text_color=COLORS["ink"],
+            fg_color=COLORS["green"],
+            hover_color=COLORS["green_dark"],
+            text_color="#ffffff",
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            command=self._on_sync_target_changed,
+            command=lambda: self._on_sync_target_changed("Google Drive"),
         )
-        self.target_switcher.set("Google Drive")
-        self.target_switcher.grid(row=0, column=1, sticky="e")
+        self.target_drive_button.grid(row=0, column=0, padx=(3, 2), pady=3)
+        self.target_local_button = ctk.CTkButton(
+            switcher_track,
+            text="Lokaler Ordner",
+            width=118,
+            height=30,
+            corner_radius=8,
+            fg_color="transparent",
+            hover_color=COLORS["green_light"],
+            text_color=COLORS["ink_soft"],
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: self._on_sync_target_changed("Lokaler Ordner"),
+        )
+        self.target_local_button.grid(row=0, column=1, padx=(2, 3), pady=3)
 
         folder_row = ctk.CTkFrame(drive_card, fg_color="transparent", corner_radius=0)
-        folder_row.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 18))
+        folder_row.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 8))
         folder_row.grid_columnconfigure(0, weight=1)
         folder_value = ctk.CTkFrame(
             folder_row,
-            fg_color=COLORS["surface"],
+            fg_color=COLORS["input_bg"],
             corner_radius=8,
-            border_width=1,
+            border_width=2,
             border_color=COLORS["input_border"],
             height=44,
         )
-        folder_value.grid(row=0, column=0, sticky="ew", padx=(0, 12))
+        folder_value.grid(row=0, column=0, sticky="ew", padx=(0, 10))
         folder_value.grid_propagate(False)
         folder_value.grid_columnconfigure(0, weight=1)
+        folder_value.grid_rowconfigure(0, weight=1)
         self.setup_folder_label = ctk.CTkLabel(
             folder_value,
             text=drive_folder_label(self.folder_id, self.folder_name),
@@ -951,7 +992,8 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=13),
             anchor="w",
         )
-        self.setup_folder_label.grid(row=0, column=0, sticky="ew", padx=12)
+        self.setup_folder_label.grid(row=0, column=0, sticky="ew", padx=14, pady=4)
+
         self.setup_connect_button = ctk.CTkButton(
             folder_row,
             text="",
@@ -966,17 +1008,17 @@ class StudIPSyncApp(ctk.CTk):
         )
         self.setup_connect_button.grid(row=0, column=1, sticky="e")
 
-        # App & Data Card
-        data_card = ctk.CTkFrame(
-            account,
-            corner_radius=14,
-            fg_color=COLORS["surface"],
-            border_width=1,
-            border_color=COLORS["line"],
+        self.target_hint_label = ctk.CTkLabel(
+            drive_card,
+            text="Dateien werden nach Kursen sortiert in deinen Google-Drive-Ordner hochgeladen.",
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            anchor="w",
         )
-        data_card.grid(row=3, column=0, sticky="ew", pady=(18, 0))
-        data_card.grid_columnconfigure(0, weight=1)
+        self.target_hint_label.grid(row=2, column=0, sticky="ew", padx=20, pady=(0, 16))
 
+        # App & Data Card
+        data_card = self._make_card(account, row=3, column=0, sticky="ew", pady=(16, 0))
         data_info = ctk.CTkFrame(data_card, fg_color="transparent", corner_radius=0)
         data_info.grid(row=0, column=0, sticky="w", padx=20, pady=18)
         ctk.CTkLabel(
@@ -998,18 +1040,18 @@ class StudIPSyncApp(ctk.CTk):
         self.check_update_button = ctk.CTkButton(
             data_actions,
             text="Nach Updates suchen",
-            width=154,
-            height=38,
+            width=160,
+            height=40,
             corner_radius=8,
-            fg_color=COLORS["log"],
+            fg_color=COLORS["surface"],
             hover_color=COLORS["green_light"],
-            border_width=1,
+            border_width=2,
             border_color=COLORS["line"],
             text_color=COLORS["ink"],
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._manual_check_for_updates,
         )
-        self.check_update_button.grid(row=0, column=0, padx=(0, 12))
+        self.check_update_button.grid(row=0, column=0, padx=(0, 10))
         self.clear_data_button = ctk.CTkButton(
             data_actions,
             text="",
@@ -1034,7 +1076,7 @@ class StudIPSyncApp(ctk.CTk):
             files_heading,
             text="Neue Dateien",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=25, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=24, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
         self.files_subtitle_label = ctk.CTkLabel(
             files_heading,
@@ -1042,13 +1084,14 @@ class StudIPSyncApp(ctk.CTk):
             text_color=COLORS["muted"],
             font=ctk.CTkFont(family="Segoe UI", size=13),
         )
-        self.files_subtitle_label.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.files_subtitle_label.grid(row=1, column=0, sticky="w", pady=(4, 0))
 
         self.files_search_entry = ctk.CTkEntry(
             files_heading,
-            width=220,
-            height=36,
-            corner_radius=18,
+            width=240,
+            height=38,
+            corner_radius=19,
+            border_width=2,
             placeholder_text="Dateien oder Kurse filtern …",
             textvariable=self.files_search_var,
             fg_color=COLORS["surface"],
@@ -1057,16 +1100,9 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=12),
         )
         self.files_search_entry.grid(row=0, column=1, rowspan=2, sticky="e", padx=(12, 0))
+        self._bind_entry_focus(self.files_search_entry)
 
-        files_card = ctk.CTkFrame(
-            files,
-            corner_radius=14,
-            fg_color=COLORS["surface"],
-            border_width=1,
-            border_color=COLORS["line"],
-        )
-        files_card.grid(row=1, column=0, sticky="nsew", pady=(18, 0))
-        files_card.grid_columnconfigure(0, weight=1)
+        files_card = self._make_card(files, row=1, column=0, sticky="nsew", pady=(18, 0))
         files_card.grid_rowconfigure(0, weight=1)
 
         self.files_box = ctk.CTkTextbox(
@@ -1077,7 +1113,26 @@ class StudIPSyncApp(ctk.CTk):
             wrap="word",
             border_width=0,
         )
-        self.files_box.grid(row=0, column=0, sticky="nsew", padx=20, pady=20)
+        self.files_box.grid(row=0, column=0, sticky="nsew", padx=20, pady=18)
+        self.files_box._textbox.tag_configure(
+            "date",
+            foreground=COLORS["green"],
+            font=("Segoe UI", 11, "bold"),
+            spacing1=8,
+            spacing3=4,
+        )
+        self.files_box._textbox.tag_configure(
+            "file",
+            foreground=COLORS["ink"],
+            font=("Segoe UI", 10),
+            spacing1=2,
+            spacing3=2,
+        )
+        self.files_box._textbox.tag_configure(
+            "course",
+            foreground=COLORS["muted"],
+            font=("Segoe UI", 9),
+        )
         self.files_empty_label = ctk.CTkLabel(
             files_card,
             text="Noch keine neuen Dateien synchronisiert.",
@@ -1089,6 +1144,31 @@ class StudIPSyncApp(ctk.CTk):
     # ------------------------------------------------------------------
     # Navigation & Display Helpers
     # ------------------------------------------------------------------
+
+    def _set_target_switcher_ui(self, target):
+        is_local = target == "local"
+        if is_local:
+            self.target_drive_button.configure(
+                fg_color="transparent",
+                hover_color=COLORS["green_light"],
+                text_color=COLORS["ink_soft"],
+            )
+            self.target_local_button.configure(
+                fg_color=COLORS["green"],
+                hover_color=COLORS["green_dark"],
+                text_color="#ffffff",
+            )
+        else:
+            self.target_drive_button.configure(
+                fg_color=COLORS["green"],
+                hover_color=COLORS["green_dark"],
+                text_color="#ffffff",
+            )
+            self.target_local_button.configure(
+                fg_color="transparent",
+                hover_color=COLORS["green_light"],
+                text_color=COLORS["ink_soft"],
+            )
 
     def _toggle_password_visibility(self):
         self._password_visible = not self._password_visible
@@ -1112,15 +1192,22 @@ class StudIPSyncApp(ctk.CTk):
         )
 
     def _update_target_copy(self):
+        self._set_target_switcher_ui(self.sync_target)
         if self.sync_target == "local":
             self.brand_subtitle_label.configure(text="Stud.IP → Lokaler Ordner")
             self.overview_subtitle_label.configure(
                 text="Neue Kursdateien aus Stud.IP – automatisch in deinem lokalen Ordner."
             )
+            self.target_hint_label.configure(
+                text="Dateien werden lokal gespeichert – ideal auch für OneDrive-, Dropbox- oder iCloud-Ordner."
+            )
         else:
             self.brand_subtitle_label.configure(text="Stud.IP → Google Drive")
             self.overview_subtitle_label.configure(
                 text="Neue Kursdateien aus Stud.IP – automatisch in deinem Google Drive."
+            )
+            self.target_hint_label.configure(
+                text="Dateien werden nach Kursen sortiert in deinen Google-Drive-Ordner hochgeladen."
             )
         self._refresh_dashboard_cards()
 
@@ -1159,7 +1246,7 @@ class StudIPSyncApp(ctk.CTk):
         )
 
         if self.schedule_enabled.get():
-            self.stat_auto_value.configure(text="Aktiviert", text_color=COLORS["green"])
+            self.stat_auto_value.configure(text="● Aktiviert", text_color=COLORS["green"])
             self.stat_auto_sub.configure(text=f"Täglich um {self._scheduled_time} Uhr")
         else:
             self.stat_auto_value.configure(text="Deaktiviert", text_color=COLORS["muted"])
@@ -1208,30 +1295,30 @@ class StudIPSyncApp(ctk.CTk):
             active = page == self.current_page
             button.configure(
                 image=self._nav_images[page][active],
-                text=self.page_labels[page] if expanded else "",
+                text=f"  {self.page_labels[page]}" if expanded else "",
                 anchor="w" if expanded else "center",
-                width=172 if expanded else 44,
+                width=180 if expanded else 44,
                 fg_color=COLORS["green_light"] if active and expanded else "transparent",
                 hover_color=COLORS["green_light"],
-                text_color=COLORS["green"] if active else COLORS["muted"],
+                text_color=COLORS["green"] if active else COLORS["ink_soft"],
                 font=ctk.CTkFont(
                     family="Segoe UI",
                     size=12,
                     weight="bold" if active else "normal",
                 ),
             )
-            button.grid_configure(padx=(13, 16) if expanded else (7, 10))
+            button.grid_configure(padx=(11, 14) if expanded else (9, 12))
             self.nav_indicators[page].configure(
                 fg_color=COLORS["green"] if active else "transparent"
             )
 
     def _toggle_sidebar(self):
         self.sidebar_expanded = not self.sidebar_expanded
-        width = 204 if self.sidebar_expanded else 64
+        width = 212 if self.sidebar_expanded else 68
         self.sidebar.configure(width=width)
         self.navigation.configure(width=width)
-        self.brand_frame.configure(width=172 if self.sidebar_expanded else 44)
-        self.brand_frame.grid_configure(padx=16 if self.sidebar_expanded else 10)
+        self.brand_frame.configure(width=180 if self.sidebar_expanded else 44)
+        self.brand_frame.grid_configure(padx=16 if self.sidebar_expanded else 12)
         self.brand_image_label.grid_configure(
             padx=(0, 9) if self.sidebar_expanded else 7
         )
@@ -1242,11 +1329,11 @@ class StudIPSyncApp(ctk.CTk):
         for nav_row in self.nav_rows.values():
             nav_row.configure(width=width)
         self.sidebar_toggle.configure(
-            text="<" if self.sidebar_expanded else ">",
+            text="‹" if self.sidebar_expanded else "›",
             width=44,
             anchor="center",
         )
-        self.sidebar_toggle.grid_configure(padx=16 if self.sidebar_expanded else 10)
+        self.sidebar_toggle.grid_configure(padx=16 if self.sidebar_expanded else 12)
         self._update_navigation()
 
     def _render_new_files(self):
@@ -1289,21 +1376,45 @@ class StudIPSyncApp(ctk.CTk):
             self.files_empty_label.place(relx=0.5, rely=0.5, anchor="center")
         else:
             self.files_empty_label.place_forget()
+            tb = self.files_box._textbox
             for date in sorted(filtered, reverse=True):
                 try:
                     heading = datetime.strptime(date, "%Y-%m-%d").strftime("%d.%m.%Y")
                 except ValueError:
                     heading = date
-                self.files_box.insert("end", f"{heading}\n")
+                tb.insert("end", f"{heading}\n", "date")
                 for _, file_name, course_name in filtered[date]:
-                    line = (
-                        f"  • {file_name}   —   {course_name}\n"
-                        if course_name
-                        else f"  • {file_name}\n"
-                    )
-                    self.files_box.insert("end", line)
-                self.files_box.insert("end", "\n")
+                    tb.insert("end", f"  •  {file_name}", "file")
+                    if course_name:
+                        tb.insert("end", f"   —   {course_name}", "course")
+                    tb.insert("end", "\n", "file")
+                tb.insert("end", "\n")
         self.files_box.configure(state="disabled")
+
+    def _insert_styled_log_line(self, line):
+        tb = self.log_box._textbox
+        if len(line) >= 21 and line[4:5] == "-" and line[19:21] == "  ":
+            tb.insert("end", line[:19] + "  ", "timestamp")
+            body = line[21:]
+        else:
+            body = line
+
+        stripped = body.lstrip()
+        if stripped.startswith("Neu:"):
+            tag = "new_file"
+        elif stripped.startswith("Fehler:"):
+            tag = "error"
+        else:
+            tag = "normal"
+        tb.insert("end", body + "\n", tag)
+
+    def _set_log_box_text(self, text):
+        self.log_box.configure(state="normal")
+        self.log_box.delete("1.0", "end")
+        for line in text.splitlines():
+            self._insert_styled_log_line(line)
+        self.log_box.see("end")
+        self.log_box.configure(state="disabled")
 
     def _show_log(self):
         self._show_page("files")
@@ -1363,16 +1474,12 @@ class StudIPSyncApp(ctk.CTk):
         self.setup_folder_id = ""
         self.setup_folder_name = ""
         self.needs_setup = True
-        self.target_switcher.set("Google Drive")
         self._set_studip_entries("", "")
         self._set_studip_status("")
         self._update_folder_label(self.folder_id, self.folder_name)
         self._update_target_copy()
         self._render_new_files()
-        self.log_box.configure(state="normal")
-        self.log_box.delete("1.0", "end")
-        self.log_box.insert("end", "App-Daten gelöscht. Bitte neu einrichten.\n")
-        self.log_box.configure(state="disabled")
+        self._set_log_box_text("App-Daten gelöscht. Bitte neu einrichten.\n")
         messagebox.showinfo(
             "Daten gelöscht",
             "Die App-Daten wurden gelöscht. Bitte gib deine Stud.IP-Daten ein "
@@ -1398,9 +1505,6 @@ class StudIPSyncApp(ctk.CTk):
         self.needs_setup = not (
             self.username and self.password and self._target_is_configured()
         )
-        self.target_switcher.set(
-            "Lokaler Ordner" if self.sync_target == "local" else "Google Drive"
-        )
         self._set_studip_entries(self.username, self.password)
         if self.username and self.password:
             self._set_studip_status("Gespeichert", COLORS["muted"])
@@ -1425,9 +1529,20 @@ class StudIPSyncApp(ctk.CTk):
             self._suppress_studip_auto_check = False
 
     def _set_studip_status(self, text, color=None, detail="", detail_color=None):
-        self.studip_status_label.configure(
-            text=text, text_color=color or COLORS["muted"]
-        )
+        resolved_color = color or COLORS["muted"]
+        self.studip_status_label.configure(text=text, text_color=resolved_color)
+        if text:
+            if resolved_color == COLORS["green"]:
+                pill_bg = COLORS["green_light"]
+            elif resolved_color == COLORS["red"]:
+                pill_bg = COLORS["red_light"]
+            else:
+                pill_bg = COLORS["track"]
+            self.studip_status_pill.configure(fg_color=pill_bg)
+            self.studip_status_pill.grid()
+        else:
+            self.studip_status_pill.grid_remove()
+
         if detail:
             self.studip_status_detail_label.configure(
                 text=detail, text_color=detail_color or COLORS["red"]
@@ -1835,7 +1950,8 @@ class StudIPSyncApp(ctk.CTk):
         self.schedule_enabled.set(enabled)
         self.schedule_toggle.configure(state="normal")
         self.schedule_status_label.configure(
-            text="Aktiviert" if enabled else "Deaktiviert"
+            text="Aktiviert" if enabled else "Deaktiviert",
+            text_color=COLORS["green"] if enabled else COLORS["muted"],
         )
         if schedule_time:
             self.time_entry.delete(0, "end")
@@ -1914,11 +2030,7 @@ class StudIPSyncApp(ctk.CTk):
         self._last_log_signature = _file_signature(directory / "sync.log")
         self._last_state_signature = _file_signature(directory / "sync_state.json")
         log_text = read_log_text(directory) or DEFAULT_LOG_TEXT
-        self.log_box.configure(state="normal")
-        self.log_box.delete("1.0", "end")
-        self.log_box.insert("end", log_text)
-        self.log_box.see("end")
-        self.log_box.configure(state="disabled")
+        self._set_log_box_text(log_text)
 
     def _poll_external_updates(self):
         try:
@@ -1944,7 +2056,7 @@ class StudIPSyncApp(ctk.CTk):
 
     def _append_log(self, message):
         self.log_box.configure(state="normal")
-        self.log_box.insert("end", f"{message}\n")
+        self._insert_styled_log_line(message)
         self.log_box.see("end")
         self.log_box.configure(state="disabled")
         self._last_log_signature = _file_signature(data_dir() / "sync.log")

@@ -80,6 +80,7 @@ jobs:
             --onefile `
             --name StudIPSync `
             --icon "$PWD\assets\studipsync.ico" `
+            --manifest "$PWD\packaging\windows\StudIPSync.manifest" `
             --collect-all customtkinter `
             --add-data "$PWD\credentials.json;." `
             --add-data "$PWD\assets;assets" `
