@@ -87,16 +87,28 @@ def _powershell_literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def build_silent_update_handoff_script(installer_path, process_name="StudIPSync"):
-    """Build a PowerShell script that waits for the app to exit before updating."""
+def build_silent_update_handoff_script(
+    installer_path,
+    process_name="StudIPSync",
+    relaunch_path=None,
+):
+    """Build a PowerShell script that waits for exit, installs silently, and relaunches."""
     installer_lit = _powershell_literal(installer_path)
     process_lit = _powershell_literal(process_name)
+    relaunch_expr = (
+        _powershell_literal(relaunch_path)
+        if relaunch_path
+        else "(Join-Path $env:LOCALAPPDATA 'Programs\\StudIPSync\\StudIPSync.exe')"
+    )
     return (
         "$deadline = (Get-Date).AddSeconds(20); "
         f"while ((Get-Process -Name {process_lit} -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) "
         "{ Start-Sleep -Milliseconds 250 }; "
         f"Start-Process -FilePath {installer_lit} "
-        "-ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/FORCECLOSEAPPLICATIONS'"
+        "-ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/FORCECLOSEAPPLICATIONS' -Wait; "
+        f"$relaunch = {relaunch_expr}; "
+        f"if (-not (Get-Process -Name {process_lit} -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $relaunch)) "
+        "{ Start-Process -FilePath $relaunch }"
     )
 
 
@@ -105,6 +117,7 @@ def download_and_launch_installer(
     installer_name,
     download_dir=None,
     silent=False,
+    relaunch_path=None,
 ):
     """Download a Windows setup executable to temp and launch it."""
     target_dir = Path(download_dir) if download_dir else Path(tempfile.gettempdir())
@@ -121,7 +134,10 @@ def download_and_launch_installer(
 
     if sys.platform == "win32":
         if silent:
-            script = build_silent_update_handoff_script(target_path)
+            script = build_silent_update_handoff_script(
+                target_path,
+                relaunch_path=relaunch_path,
+            )
             creationflags = (
                 getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 | getattr(subprocess, "DETACHED_PROCESS", 0)

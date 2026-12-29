@@ -114,6 +114,29 @@ class DownloadAndLaunchInstallerTests(unittest.TestCase):
             self.assertIn(str(path), cmd[-1])
             self.assertIn("/SILENT", cmd[-1])
             self.assertIn("/FORCECLOSEAPPLICATIONS", cmd[-1])
+            self.assertIn("-Wait", cmd[-1])
+            self.assertIn("Start-Process -FilePath $relaunch", cmd[-1])
+
+    @patch("studipsync.updater.subprocess.Popen")
+    @patch("studipsync.updater.requests.get")
+    def test_silent_handoff_uses_explicit_relaunch_path(self, mock_get, mock_popen):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.iter_content.return_value = [b"MZ"]
+        mock_get.return_value = response
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("studipsync.updater.sys.platform", "win32"):
+                download_and_launch_installer(
+                    "https://example.com/StudIPSync-Setup-1.9.exe",
+                    "StudIPSync-Setup-1.9.exe",
+                    download_dir=tmp,
+                    silent=True,
+                    relaunch_path=r"C:\Custom\StudIPSync.exe",
+                )
+
+            cmd = mock_popen.call_args.args[0]
+            self.assertIn(r"C:\Custom\StudIPSync.exe", cmd[-1])
 
 
 if __name__ == "__main__":

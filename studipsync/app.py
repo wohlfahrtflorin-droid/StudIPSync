@@ -35,7 +35,7 @@ from .config import (
     sync_summary_stats,
 )
 from .drive_client import pick_drive_folder
-from .notifications import notify_new_files
+from .notifications import notify_new_files, notify_update_installing
 from .studip_client import StudIPClient, check_studip_vpn_required
 from .sync import synchronize
 from .task_scheduler import (
@@ -2403,7 +2403,7 @@ class StudIPSyncApp(ctk.CTk):
             )
             self._start_update(silent=True)
 
-    def _start_update(self, silent=False):
+    def _start_update(self, silent=None):
         if self._is_updating or not self._available_update:
             return
         update = self._available_update
@@ -2412,7 +2412,15 @@ class StudIPSyncApp(ctk.CTk):
             webbrowser.open(update["release_url"])
             return
 
+        use_silent = (
+            bool(getattr(sys, "frozen", False)) if silent is None else bool(silent)
+        )
+        relaunch_path = sys.executable if getattr(sys, "frozen", False) else None
+
         self._is_updating = True
+        self.update_banner_label.configure(
+            text=f"Update auf v{update['version']} wird geladen – App startet gleich neu …"
+        )
         self.update_action_button.configure(state="disabled", text="Wird geladen …")
 
         def worker():
@@ -2420,11 +2428,16 @@ class StudIPSyncApp(ctk.CTk):
                 download_and_launch_installer(
                     installer_url,
                     update.get("installer_name"),
-                    silent=silent,
+                    silent=use_silent,
+                    relaunch_path=relaunch_path,
                 )
             except Exception as error:
                 self.event_queue.put(("update_download_error", str(error)))
             else:
+                if use_silent:
+                    notify_update_installing(
+                        update.get("version"), icon_path=asset_path("icon-64.png")
+                    )
                 self.event_queue.put(("update_download_ready", None))
 
         threading.Thread(target=worker, daemon=True).start()

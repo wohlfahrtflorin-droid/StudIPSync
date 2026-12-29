@@ -80,13 +80,11 @@ def build_toast_powershell_script(title, message, icon_path=None):
     )
 
 
-def notify_new_files(new_files, icon_path=None):
-    """Show a Windows toast notification when new files were uploaded."""
-    payload = build_new_files_notification(new_files)
-    if payload is None or sys.platform != "win32":
+def _send_windows_toast(title, message, icon_path=None):
+    """Send a Windows toast notification via PowerShell without a console window."""
+    if sys.platform != "win32":
         return False
 
-    title, message = payload
     script = build_toast_powershell_script(title, message, icon_path=icon_path)
     try:
         subprocess.run(
@@ -107,3 +105,23 @@ def notify_new_files(new_files, icon_path=None):
         return True
     except (OSError, subprocess.CalledProcessError):
         return False
+
+
+def notify_new_files(new_files, icon_path=None):
+    """Show a Windows toast notification when new files were uploaded."""
+    payload = build_new_files_notification(new_files)
+    if payload is None:
+        return False
+    title, message = payload
+    return _send_windows_toast(title, message, icon_path=icon_path)
+
+
+def notify_update_installing(version, icon_path=None):
+    """Inform the user that the app is closing briefly to install an update."""
+    clean_version = str(version or "").strip().lstrip("vV")
+    label = f"v{clean_version}" if clean_version else "die neue Version"
+    return _send_windows_toast(
+        "Stud.IPSync · Update wird installiert",
+        f"Update auf {label} läuft – die App startet gleich automatisch neu.",
+        icon_path=icon_path,
+    )
