@@ -326,7 +326,8 @@ class StudIPSyncApp(ctk.CTk):
         )
         self.content.grid(row=0, column=0, sticky="nsew")
         self.content.grid_columnconfigure(0, weight=0)
-        self.content.grid_columnconfigure(1, weight=1)
+        self.content.grid_columnconfigure(1, weight=0)
+        self.content.grid_columnconfigure(2, weight=1)
         self.content.grid_rowconfigure(0, weight=1)
 
         self._nav_images = {
@@ -354,6 +355,11 @@ class StudIPSyncApp(ctk.CTk):
         self.sidebar.grid_propagate(False)
         self.sidebar.grid_columnconfigure(0, weight=1)
         self.sidebar.grid_rowconfigure(2, weight=1)
+
+        self.sidebar_divider = ctk.CTkFrame(
+            self.content, fg_color=COLORS["line"], corner_radius=0, width=1
+        )
+        self.sidebar_divider.grid(row=0, column=1, sticky="ns")
 
         self.brand_frame = ctk.CTkFrame(
             self.sidebar,
@@ -461,7 +467,7 @@ class StudIPSyncApp(ctk.CTk):
         self.pages = {}
         for page in ("overview", "account", "files"):
             frame = ctk.CTkFrame(self.content, fg_color="transparent", corner_radius=0)
-            frame.grid(row=0, column=1, sticky="nsew", padx=(16, 32), pady=(42, 32))
+            frame.grid(row=0, column=2, sticky="nsew", padx=(16, 32), pady=(42, 32))
             frame.grid_columnconfigure(0, weight=1)
             self.pages[page] = frame
             frame.grid_remove()
@@ -527,7 +533,7 @@ class StudIPSyncApp(ctk.CTk):
         schedule_controls.grid(
             row=2, column=0, sticky="ew", padx=20, pady=20
         )
-        schedule_controls.grid_columnconfigure(2, weight=1)
+        schedule_controls.grid_columnconfigure(4, weight=1)
         ctk.CTkLabel(
             schedule_controls,
             text="Täglich um",
@@ -564,7 +570,7 @@ class StudIPSyncApp(ctk.CTk):
             command=self._toggle_schedule,
         )
         self.schedule_toggle.grid(
-            row=0, column=3, sticky="w", padx=(12, 0)
+            row=0, column=2, sticky="w", padx=(34, 0)
         )
         self.schedule_status_label = ctk.CTkLabel(
             schedule_controls,
@@ -573,7 +579,7 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=12),
         )
         self.schedule_status_label.grid(
-            row=0, column=4, sticky="w", padx=(12, 0)
+            row=0, column=3, sticky="w", padx=(12, 0)
         )
 
         log_card = ctk.CTkFrame(
@@ -642,7 +648,7 @@ class StudIPSyncApp(ctk.CTk):
             studip_card, fg_color="transparent", corner_radius=0
         )
         studip_heading.grid(
-            row=0, column=0, sticky="ew", padx=20, pady=(16, 12)
+            row=0, column=0, sticky="ew", padx=20, pady=(20, 16)
         )
         studip_heading.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(
@@ -735,7 +741,7 @@ class StudIPSyncApp(ctk.CTk):
             drive_card,
             text="Google Drive",
             text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
         ).grid(row=0, column=0, sticky="w", padx=20, pady=(20, 16))
         folder_row = ctk.CTkFrame(
             drive_card, fg_color="transparent", corner_radius=0
@@ -750,7 +756,7 @@ class StudIPSyncApp(ctk.CTk):
             border_color=COLORS["input_border"],
             height=44,
         )
-        folder_value.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        folder_value.grid(row=0, column=0, sticky="ew", padx=(0, 12))
         folder_value.grid_propagate(False)
         folder_value.grid_columnconfigure(0, weight=1)
         self.setup_folder_label = ctk.CTkLabel(
@@ -802,7 +808,7 @@ class StudIPSyncApp(ctk.CTk):
             hover_color=COLORS["red_light"],
             command=self._clear_user_data,
         )
-        self.clear_data_button.grid(row=0, column=1, sticky="e", padx=20, pady=16)
+        self.clear_data_button.grid(row=0, column=1, sticky="e", padx=20, pady=20)
 
         files = self.pages["files"]
         files_heading = ctk.CTkFrame(
@@ -907,8 +913,8 @@ class StudIPSyncApp(ctk.CTk):
             nav_row.configure(width=width)
         self.sidebar_toggle.configure(
             text="<" if self.sidebar_expanded else ">",
-            width=172 if self.sidebar_expanded else 44,
-            anchor="w" if self.sidebar_expanded else "center",
+            width=44,
+            anchor="center",
         )
         self.sidebar_toggle.grid_configure(
             padx=16 if self.sidebar_expanded else 10
