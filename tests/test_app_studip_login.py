@@ -27,6 +27,7 @@ class StudIPAutoLoginTests(unittest.TestCase):
                 return_value=self.credentials,
             ),
             patch("studipsync.app.daily_task_is_enabled", return_value=False),
+            patch("studipsync.app.check_for_update", return_value=None),
             patch.object(app_module, "STUDIP_AUTO_CHECK_DELAY_MS", 30),
         ]
         for active_patch in self.patches:

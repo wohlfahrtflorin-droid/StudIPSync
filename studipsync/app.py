@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import webbrowser
 
 import customtkinter as ctk
 from dotenv import dotenv_values, set_key
@@ -17,6 +18,7 @@ from PIL import Image
 from tkinter import BooleanVar, StringVar, TclError, filedialog, messagebox
 import requests
 
+from . import __version__
 from .app_paths import PROJECT_DIR, bundled_credentials_path, clear_user_data, data_dir
 from .drive_client import pick_drive_folder
 from .notifications import notify_new_files
@@ -28,6 +30,7 @@ from .task_scheduler import (
     daily_task_time,
     delete_daily_task,
 )
+from .updater import check_for_update, download_and_launch_installer
 
 
 APP_NAME = "Stud.IPSync"
@@ -280,6 +283,8 @@ class StudIPSyncApp(ctk.CTk):
         self.bind("<Escape>", self._exit_fullscreen)
         self.event_queue = queue.Queue()
         self.is_syncing = False
+        self._available_update = None
+        self._is_updating = False
         self.sidebar_expanded = False
         self.current_page = "overview"
         self.schedule_enabled = BooleanVar(value=False)
@@ -306,6 +311,7 @@ class StudIPSyncApp(ctk.CTk):
         self._load_configuration()
         self._load_log_from_disk()
         self._load_schedule_state()
+        self._check_for_updates()
         self.after_idle(self._center_window)
         self._show_page("overview")
         self._event_queue_after_id = self.after(100, self._process_events)
@@ -612,7 +618,7 @@ class StudIPSyncApp(ctk.CTk):
             self.pages[page] = frame
             frame.grid_remove()
         overview = self.pages["overview"]
-        overview.grid_rowconfigure(2, weight=1)
+        overview.grid_rowconfigure(3, weight=1)
         overview_heading = ctk.CTkFrame(
             overview, fg_color="transparent", corner_radius=0
         )
@@ -631,6 +637,38 @@ class StudIPSyncApp(ctk.CTk):
         )
         self.overview_subtitle_label.grid(row=1, column=0, sticky="w", pady=(8, 0))
 
+        self.update_banner = ctk.CTkFrame(
+            overview,
+            corner_radius=12,
+            fg_color=COLORS["green_light"],
+            border_width=1,
+            border_color=COLORS["green"],
+        )
+        self.update_banner.grid(row=1, column=0, sticky="ew", pady=(16, 0))
+        self.update_banner.grid_columnconfigure(0, weight=1)
+        self.update_banner_label = ctk.CTkLabel(
+            self.update_banner,
+            text="",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            anchor="w",
+        )
+        self.update_banner_label.grid(row=0, column=0, sticky="ew", padx=(16, 12), pady=12)
+        self.update_action_button = ctk.CTkButton(
+            self.update_banner,
+            text="Update installieren",
+            width=148,
+            height=34,
+            corner_radius=17,
+            fg_color=COLORS["green"],
+            hover_color=COLORS["green_dark"],
+            text_color="white",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=self._start_update,
+        )
+        self.update_action_button.grid(row=0, column=1, sticky="e", padx=(0, 14), pady=10)
+        self.update_banner.grid_remove()
+
         actions = ctk.CTkFrame(
             overview,
             corner_radius=14,
@@ -638,7 +676,7 @@ class StudIPSyncApp(ctk.CTk):
             border_width=1,
             border_color=COLORS["line"],
         )
-        actions.grid(row=1, column=0, sticky="ew", pady=(24, 0))
+        actions.grid(row=2, column=0, sticky="ew", pady=(24, 0))
         actions.grid_columnconfigure(0, weight=1)
         manual_sync = ctk.CTkFrame(
             actions, fg_color="transparent", corner_radius=0
@@ -734,7 +772,7 @@ class StudIPSyncApp(ctk.CTk):
             border_color=COLORS["line"],
             height=234,
         )
-        log_card.grid(row=2, column=0, sticky="nsew", pady=(24, 0))
+        log_card.grid(row=3, column=0, sticky="nsew", pady=(24, 0))
         log_card.grid_propagate(False)
         log_card.grid_columnconfigure(0, weight=1)
         log_card.grid_rowconfigure(1, weight=1)
@@ -1731,6 +1769,56 @@ class StudIPSyncApp(ctk.CTk):
         self.log_box.configure(state="disabled")
         self._last_log_signature = _file_signature(data_dir() / "sync.log")
 
+    def _check_for_updates(self):
+        def worker():
+            try:
+                update = check_for_update(__version__)
+            except Exception:
+                return
+            if update:
+                self.event_queue.put(("update_available", update))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_update_banner(self, update):
+        self._available_update = update
+        self.update_banner_label.configure(
+            text=f"Neue Version {update['version']} verfügbar (aktuell v{__version__})"
+        )
+        has_installer = bool(sys.platform == "win32" and update.get("installer_url"))
+        self.update_action_button.configure(
+            state="normal",
+            text="Update installieren" if has_installer else "Download öffnen",
+        )
+        self.update_banner.grid()
+
+    def _start_update(self):
+        if self._is_updating or not self._available_update:
+            return
+        update = self._available_update
+        installer_url = update.get("installer_url")
+        if sys.platform != "win32" or not installer_url:
+            webbrowser.open(update["release_url"])
+            return
+
+        self._is_updating = True
+        self.update_action_button.configure(
+            state="disabled", text="Wird geladen …"
+        )
+
+        def worker():
+            try:
+                download_and_launch_installer(
+                    installer_url,
+                    update.get("installer_name"),
+                )
+            except Exception as error:
+                self.event_queue.put(("update_download_error", str(error)))
+            else:
+                self.event_queue.put(("update_download_ready", None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _process_events(self):
         try:
             while True:
@@ -1743,6 +1831,22 @@ class StudIPSyncApp(ctk.CTk):
                     self._render_new_files()
                     if not success:
                         messagebox.showerror("Synchronisierung fehlgeschlagen", message, parent=self)
+                elif isinstance(event, tuple) and event[0] == "update_available":
+                    self._show_update_banner(event[1])
+                elif isinstance(event, tuple) and event[0] == "update_download_ready":
+                    self._is_updating = False
+                    self.destroy()
+                    return
+                elif isinstance(event, tuple) and event[0] == "update_download_error":
+                    self._is_updating = False
+                    self.update_action_button.configure(
+                        state="normal", text="Update installieren"
+                    )
+                    messagebox.showerror(
+                        "Update fehlgeschlagen",
+                        f"Der Installer konnte nicht geladen werden: {event[1]}",
+                        parent=self,
+                    )
                 elif isinstance(event, tuple) and event[0] == "schedule_state":
                     schedule_time = event[2] if len(event) > 2 else None
                     self._set_schedule_state(event[1], schedule_time)
