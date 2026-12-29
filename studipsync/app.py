@@ -14,7 +14,7 @@ import threading
 import customtkinter as ctk
 from dotenv import dotenv_values, set_key
 from PIL import Image
-from tkinter import BooleanVar, StringVar, TclError, messagebox
+from tkinter import BooleanVar, StringVar, TclError, filedialog, messagebox
 import requests
 
 from .app_paths import PROJECT_DIR, bundled_credentials_path, clear_user_data, data_dir
@@ -61,6 +61,13 @@ def drive_folder_label(folder_id, folder_name):
     return "Ordnerauswahl erneut erforderlich"
 
 
+def local_folder_label(local_folder):
+    """Return a user-facing label for a local destination folder."""
+    if local_folder and local_folder.strip():
+        return local_folder.strip()
+    return "Noch kein Ordner ausgewählt"
+
+
 def asset_path(name):
     """Return a bundled asset path for source and packaged runs."""
     base = Path(getattr(sys, "_MEIPASS", PROJECT_DIR))
@@ -102,29 +109,40 @@ def runtime_command():
     return str(executable), str(PROJECT_DIR / "run_app.py")
 
 
-def save_configuration(username, password, folder_id, folder_name=""):
-    """Save secrets and the Google OAuth client outside the packaged executable."""
+def save_configuration(
+    username,
+    password,
+    folder_id="",
+    folder_name="",
+    sync_target="drive",
+    local_folder="",
+):
+    """Save secrets and sync destination outside the packaged executable."""
     directory = data_dir()
     env_file = directory / ".env"
+    normalized_target = "local" if sync_target == "local" else "drive"
     values = {
         "STUDIP_USER": username.strip(),
         "STUDIP_PASSWORD": password,
-        "DRIVE_ROOT_FOLDER_ID": folder_id.strip(),
-        "DRIVE_ROOT_FOLDER_NAME": folder_name.strip(),
+        "SYNC_TARGET": normalized_target,
+        "DRIVE_ROOT_FOLDER_ID": (folder_id or "").strip(),
+        "DRIVE_ROOT_FOLDER_NAME": (folder_name or "").strip(),
+        "LOCAL_ROOT_FOLDER": (local_folder or "").strip(),
     }
     if not values["STUDIP_USER"] or not values["STUDIP_PASSWORD"]:
         raise ValueError("Bitte Stud.IP-Kennung und Passwort ausfüllen.")
 
-    credentials_target = directory / "credentials.json"
-    source = credentials_target
-    if not source.is_file():
-        source = bundled_credentials_path()
-    if source is None or not source.is_file():
-        raise FileNotFoundError(
-            "Die Google-OAuth-Konfiguration fehlt. Bitte die Produktions-EXE neu bauen."
-        )
-    if source.resolve() != credentials_target.resolve():
-        shutil.copy2(source, credentials_target)
+    if normalized_target == "drive":
+        credentials_target = directory / "credentials.json"
+        source = credentials_target
+        if not source.is_file():
+            source = bundled_credentials_path()
+        if source is None or not source.is_file():
+            raise FileNotFoundError(
+                "Die Google-OAuth-Konfiguration fehlt. Bitte die Produktions-EXE neu bauen."
+            )
+        if source.resolve() != credentials_target.resolve():
+            shutil.copy2(source, credentials_target)
 
     for key, value in values.items():
         set_key(str(env_file), key, value, quote_mode="always")
@@ -265,8 +283,10 @@ class StudIPSyncApp(ctk.CTk):
         self.sidebar_expanded = False
         self.current_page = "overview"
         self.schedule_enabled = BooleanVar(value=False)
+        self.sync_target = "drive"
         self.folder_id = ""
         self.folder_name = ""
+        self.local_folder = ""
         self.username = ""
         self.password = ""
         self.studip_username_var = StringVar()
@@ -404,10 +424,37 @@ class StudIPSyncApp(ctk.CTk):
         return self._load_image(ui_asset_path(name), size)
 
     def _update_folder_label(self, folder_id, folder_name):
+        if self.sync_target == "local":
+            selected = bool(self.local_folder and self.local_folder.strip())
+            self.setup_folder_label.configure(
+                text=local_folder_label(self.local_folder),
+                text_color=COLORS["ink"] if selected else COLORS["muted"],
+            )
+            return
         selected = bool(folder_id and folder_name and folder_name.strip())
         self.setup_folder_label.configure(
             text=drive_folder_label(folder_id, folder_name),
             text_color=COLORS["ink"] if selected else COLORS["muted"],
+        )
+
+    def _update_target_copy(self):
+        if self.sync_target == "local":
+            self.brand_subtitle_label.configure(text="Stud.IP → Lokaler Ordner")
+            self.overview_subtitle_label.configure(
+                text="Neue Kursdateien aus Stud.IP – automatisch in deinem lokalen Ordner."
+            )
+        else:
+            self.brand_subtitle_label.configure(text="Stud.IP → Google Drive")
+            self.overview_subtitle_label.configure(
+                text="Neue Kursdateien aus Stud.IP – automatisch in deinem Google Drive."
+            )
+
+    def _target_is_configured(self):
+        if self.sync_target == "local":
+            return bool(self.local_folder and self.local_folder.strip())
+        return bool(
+            self.folder_id and self.folder_id.strip()
+            and self.folder_name and self.folder_name.strip()
         )
 
     def _build_ui(self):
@@ -479,12 +526,13 @@ class StudIPSyncApp(ctk.CTk):
             text_color=COLORS["ink"],
             font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
-        ctk.CTkLabel(
+        self.brand_subtitle_label = ctk.CTkLabel(
             self.brand_copy,
             text="Stud.IP → Google Drive",
             text_color=COLORS["muted"],
             font=ctk.CTkFont(family="Segoe UI", size=10),
-        ).grid(row=1, column=0, sticky="w")
+        )
+        self.brand_subtitle_label.grid(row=1, column=0, sticky="w")
         self.brand_copy.grid_remove()
 
         self.navigation = ctk.CTkFrame(
@@ -575,12 +623,13 @@ class StudIPSyncApp(ctk.CTk):
             text_color=COLORS["ink"],
             font=ctk.CTkFont(family="Segoe UI", size=25, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
-        ctk.CTkLabel(
+        self.overview_subtitle_label = ctk.CTkLabel(
             overview_heading,
             text="Neue Kursdateien aus Stud.IP – automatisch in deinem Google Drive.",
             text_color=COLORS["muted"],
             font=ctk.CTkFont(family="Segoe UI", size=13),
-        ).grid(row=1, column=0, sticky="w", pady=(8, 0))
+        )
+        self.overview_subtitle_label.grid(row=1, column=0, sticky="w", pady=(8, 0))
 
         actions = ctk.CTkFrame(
             overview,
@@ -831,12 +880,33 @@ class StudIPSyncApp(ctk.CTk):
         )
         drive_card.grid(row=2, column=0, sticky="ew", pady=(20, 0))
         drive_card.grid_columnconfigure(0, weight=1)
+        target_heading = ctk.CTkFrame(
+            drive_card, fg_color="transparent", corner_radius=0
+        )
+        target_heading.grid(row=0, column=0, sticky="ew", padx=20, pady=(20, 16))
+        target_heading.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
-            drive_card,
-            text="Google Drive",
+            target_heading,
+            text="Speicherziel",
             text_color=COLORS["ink"],
             font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
-        ).grid(row=0, column=0, sticky="w", padx=20, pady=(20, 16))
+        ).grid(row=0, column=0, sticky="w")
+        self.target_switcher = ctk.CTkSegmentedButton(
+            target_heading,
+            values=["Google Drive", "Lokaler Ordner"],
+            height=30,
+            corner_radius=8,
+            fg_color=COLORS["line"],
+            selected_color=COLORS["green"],
+            selected_hover_color=COLORS["green_dark"],
+            unselected_color=COLORS["log"],
+            unselected_hover_color=COLORS["green_light"],
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=self._on_sync_target_changed,
+        )
+        self.target_switcher.set("Google Drive")
+        self.target_switcher.grid(row=0, column=1, sticky="e")
         folder_row = ctk.CTkFrame(
             drive_card, fg_color="transparent", corner_radius=0
         )
@@ -871,7 +941,7 @@ class StudIPSyncApp(ctk.CTk):
             border_spacing=0,
             fg_color="transparent",
             hover_color=COLORS["green_light"],
-            command=self._setup_choose_drive_folder,
+            command=self._setup_choose_target_folder,
         )
         self.setup_connect_button.grid(row=0, column=1, sticky="e")
 
@@ -1082,14 +1152,18 @@ class StudIPSyncApp(ctk.CTk):
         self._checking_studip_credentials = None
         self.username = ""
         self.password = ""
+        self.sync_target = "drive"
         self.folder_id = ""
         self.folder_name = ""
+        self.local_folder = ""
         self.setup_folder_id = ""
         self.setup_folder_name = ""
         self.needs_setup = True
+        self.target_switcher.set("Google Drive")
         self._set_studip_entries("", "")
         self._set_studip_status("")
         self._update_folder_label(self.folder_id, self.folder_name)
+        self._update_target_copy()
         self.log_box.configure(state="normal")
         self.log_box.delete("1.0", "end")
         self.log_box.insert("end", "App-Daten gelöscht. Bitte neu einrichten.\n")
@@ -1107,19 +1181,20 @@ class StudIPSyncApp(ctk.CTk):
         values = dotenv_values(directory / ".env")
         self.username = values.get("STUDIP_USER") or ""
         self.password = values.get("STUDIP_PASSWORD") or ""
+        saved_target = (values.get("SYNC_TARGET") or "drive").strip().lower()
+        self.sync_target = "local" if saved_target == "local" else "drive"
         self.folder_id = (values.get("DRIVE_ROOT_FOLDER_ID") or "").strip()
         self.folder_name = (values.get("DRIVE_ROOT_FOLDER_NAME") or "").strip()
+        self.local_folder = (values.get("LOCAL_ROOT_FOLDER") or "").strip()
         credentials_file = directory / "credentials.json"
         self.credentials_available = credentials_file.is_file() or bool(
             bundled_credentials_path()
         )
-        self.needs_setup = not all(
-            (
-                values.get("STUDIP_USER"),
-                values.get("STUDIP_PASSWORD"),
-                self.folder_id.strip(),
-                self.folder_name.strip(),
-            )
+        self.needs_setup = not (
+            self.username and self.password and self._target_is_configured()
+        )
+        self.target_switcher.set(
+            "Lokaler Ordner" if self.sync_target == "local" else "Google Drive"
         )
         self._set_studip_entries(self.username, self.password)
         if self.username and self.password:
@@ -1129,6 +1204,7 @@ class StudIPSyncApp(ctk.CTk):
         else:
             self._set_studip_status("")
         self._update_folder_label(self.folder_id, self.folder_name)
+        self._update_target_copy()
         self.setup_folder_id = self.folder_id
         self.setup_folder_name = self.folder_name
 
@@ -1176,6 +1252,8 @@ class StudIPSyncApp(ctk.CTk):
                     password,
                     self.folder_id,
                     self.folder_name,
+                    sync_target=self.sync_target,
+                    local_folder=self.local_folder,
                 )
             except (OSError, ValueError) as error:
                 self._set_studip_status(
@@ -1187,13 +1265,8 @@ class StudIPSyncApp(ctk.CTk):
                 return False
             self.username = username
             self.password = password
-            self.needs_setup = not all(
-                (
-                    self.username,
-                    self.password,
-                    self.folder_id.strip(),
-                    self.folder_name.strip(),
-                )
+            self.needs_setup = not (
+                self.username and self.password and self._target_is_configured()
             )
             self._append_log("Stud.IP-Anmeldedaten gespeichert.")
         self._set_studip_status("Verbunden & gespeichert", COLORS["green"])
@@ -1307,6 +1380,51 @@ class StudIPSyncApp(ctk.CTk):
         """Navigate to account setup and connection settings."""
         self._show_page("account")
 
+    def _on_sync_target_changed(self, selected_label):
+        self.sync_target = "local" if selected_label == "Lokaler Ordner" else "drive"
+        self.needs_setup = not (
+            self.username and self.password and self._target_is_configured()
+        )
+        self._update_folder_label(self.folder_id, self.folder_name)
+        self._update_target_copy()
+        if self.username and self.password:
+            self._save_settings(show_confirmation=False)
+
+    def _setup_choose_target_folder(self):
+        if self.sync_target == "local":
+            self._setup_choose_local_folder()
+        else:
+            self._setup_choose_drive_folder()
+
+    def _setup_choose_local_folder(self):
+        chosen = filedialog.askdirectory(
+            title="Zielordner für Stud.IP-Dateien auswählen",
+            initialdir=self.local_folder or str(Path.home()),
+            parent=self,
+        )
+        if not chosen:
+            return
+        self.local_folder = chosen.strip()
+        self._update_folder_label(self.folder_id, self.folder_name)
+        username, password = self._current_studip_credentials()
+        if username and password:
+            try:
+                save_configuration(
+                    username,
+                    password,
+                    self.folder_id,
+                    self.folder_name,
+                    sync_target="local",
+                    local_folder=self.local_folder,
+                )
+            except (OSError, ValueError) as error:
+                messagebox.showerror("Einrichtung", str(error), parent=self)
+                return
+            self.username = username
+            self.password = password
+            self.needs_setup = False
+            self._append_log(f"Lokaler Zielordner gespeichert: {self.local_folder}")
+
     def _setup_choose_drive_folder(self):
         username, password = self._current_studip_credentials()
         if not username or not password:
@@ -1415,6 +1533,8 @@ class StudIPSyncApp(ctk.CTk):
                 password,
                 self.setup_folder_id,
                 self.setup_folder_name,
+                sync_target="drive",
+                local_folder=self.local_folder,
             )
         except (OSError, ValueError) as error:
             messagebox.showerror("Einrichtung", str(error), parent=self)
@@ -1422,6 +1542,7 @@ class StudIPSyncApp(ctk.CTk):
 
         self.username = username
         self.password = password
+        self.sync_target = "drive"
         self.folder_id = self.setup_folder_id
         self.folder_name = self.setup_folder_name
         self.needs_setup = False
@@ -1437,6 +1558,8 @@ class StudIPSyncApp(ctk.CTk):
                 self.password,
                 self.folder_id,
                 self.folder_name,
+                sync_target=self.sync_target,
+                local_folder=self.local_folder,
             )
         except (OSError, ValueError) as error:
             messagebox.showerror("Einstellungen", str(error), parent=self)
@@ -1454,10 +1577,10 @@ class StudIPSyncApp(ctk.CTk):
             return
         if self._save_settings(show_confirmation=False) is None:
             return
-        if not self.folder_id or not self.folder_name.strip():
+        if not self._target_is_configured():
             messagebox.showerror(
                 "Einstellungen",
-                "Bitte zuerst einen Google-Drive-Zielordner auswählen.",
+                "Bitte zuerst einen Zielordner auswählen.",
                 parent=self,
             )
             return
@@ -1525,10 +1648,10 @@ class StudIPSyncApp(ctk.CTk):
             return False
         if self._save_settings(show_confirmation=False) is None:
             return False
-        if not self.folder_id or not self.folder_name.strip():
+        if not self._target_is_configured():
             messagebox.showerror(
                 "Einstellungen",
-                "Bitte zuerst einen Google-Drive-Zielordner auswählen.",
+                "Bitte zuerst einen Zielordner auswählen.",
                 parent=self,
             )
             return False

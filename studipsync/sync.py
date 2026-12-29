@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 
 from .app_paths import PROJECT_DIR
 from .drive_client import DriveClient
+from .local_target import LocalFolderTarget
 from .studip_client import StudIPClient, TARGET_SEMESTER
 from .sync_paths import temp_path_for
 from .sync_state import SyncState
@@ -61,14 +62,25 @@ def synchronize(project_dir=PROJECT_DIR, log=print):
     load_dotenv(project_dir / ".env", override=True)
     username = os.environ["STUDIP_USER"]
     password = os.environ["STUDIP_PASSWORD"]
-    root_folder_id = os.environ["DRIVE_ROOT_FOLDER_ID"]
+    sync_target = (os.environ.get("SYNC_TARGET") or "drive").strip().lower()
+    if sync_target not in ("drive", "local"):
+        sync_target = "drive"
 
     studip = StudIPClient(username, password)
     user = studip.current_user()
     courses = studip.semester_courses(user["id"], TARGET_SEMESTER)
     log(f"{len(courses)} Kurse im {TARGET_SEMESTER} gefunden.")
 
-    drive = DriveClient(project_dir, root_folder_id)
+    if sync_target == "local":
+        local_root = (os.environ.get("LOCAL_ROOT_FOLDER") or "").strip()
+        if not local_root:
+            raise ValueError("Kein lokaler Zielordner konfiguriert.")
+        drive = LocalFolderTarget(local_root)
+        target_label = "Lokaler Ordner"
+    else:
+        root_folder_id = os.environ["DRIVE_ROOT_FOLDER_ID"]
+        drive = DriveClient(project_dir, root_folder_id)
+        target_label = "Google Drive"
     state = SyncState(project_dir / "sync_state.json")
     new_files = []
 
@@ -123,7 +135,12 @@ def synchronize(project_dir=PROJECT_DIR, log=print):
                         "studip_changed": attributes.get("chdate"),
                     },
                 )
-                log(f"  Bereits in Drive: {attributes['name']}")
+                exists_label = (
+                    "Bereits im Zielordner"
+                    if sync_target == "local"
+                    else "Bereits in Drive"
+                )
+                log(f"  {exists_label}: {attributes['name']}")
                 continue
 
             local_path = download_to_temp(studip, file_ref, course_name, project_dir)
@@ -157,7 +174,7 @@ def synchronize(project_dir=PROJECT_DIR, log=print):
             )
             log(f"  Neu: {attributes['name']}")
 
-    log("Synchronisation abgeschlossen. Richtung: Stud.IP -> Google Drive")
+    log(f"Synchronisation abgeschlossen. Richtung: Stud.IP -> {target_label}")
     return new_files
 
 
