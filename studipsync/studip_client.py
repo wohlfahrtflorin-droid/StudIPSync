@@ -11,9 +11,20 @@ import time
 
 import requests
 
+from .config import is_vpn_required_response
+
 BASE_URL = "https://studip.uni-halle.de"
 API_URL = f"{BASE_URL}/jsonapi.php/v1"
 TARGET_SEMESTER = "WiSe 2026/27"
+
+
+def check_studip_vpn_required(timeout=5):
+    """Return True if Stud.IP currently responds with a VPN-required notice."""
+    try:
+        response = requests.get(BASE_URL, timeout=timeout)
+    except requests.RequestException:
+        return False
+    return is_vpn_required_response(response)
 
 
 class StudIPClient:

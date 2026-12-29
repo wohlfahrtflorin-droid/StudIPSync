@@ -28,6 +28,7 @@ class StudIPAutoLoginTests(unittest.TestCase):
             ),
             patch("studipsync.app.daily_task_is_enabled", return_value=False),
             patch("studipsync.app.check_for_update", return_value=None),
+            patch("studipsync.app.check_studip_vpn_required", return_value=False),
             patch.object(app_module, "STUDIP_AUTO_CHECK_DELAY_MS", 30),
         ]
         for active_patch in self.patches:
@@ -141,6 +142,28 @@ class StudIPAutoLoginTests(unittest.TestCase):
 
         self.assertNotEqual(self.app.password, "old-pw")
         self.assertNotEqual(self.app._verified_studip_credentials, ("alice", "old-pw"))
+
+    def test_hidden_banners_and_progress_stay_ungridded_for_hidpi_scaling(self):
+        self.assertEqual(self.app.update_banner.winfo_manager(), "")
+        self.assertIsNone(self.app.update_banner._last_geometry_manager_call)
+        self.assertEqual(self.app.vpn_banner.winfo_manager(), "")
+        self.assertIsNone(self.app.vpn_banner._last_geometry_manager_call)
+        self.assertEqual(self.app.progress_frame.winfo_manager(), "")
+        self.assertIsNone(self.app.progress_frame._last_geometry_manager_call)
+
+    def test_vpn_banner_toggles_visibility_and_clears_geometry_call(self):
+        self.app._set_vpn_banner_visible(True)
+        self.assertEqual(self.app.vpn_banner.winfo_manager(), "grid")
+        self.app._set_vpn_banner_visible(False)
+        self.assertEqual(self.app.vpn_banner.winfo_manager(), "")
+        self.assertIsNone(self.app.vpn_banner._last_geometry_manager_call)
+
+    def test_automatik_power_button_color_reflects_schedule_state(self):
+        self.app._set_schedule_state(True, "09:00")
+        self.assertEqual(self.app.schedule_toggle.cget("fg_color"), COLORS["green"])
+        self.assertEqual(self.app.time_entry.get(), "09:00")
+        self.app._set_schedule_state(False)
+        self.assertEqual(self.app.schedule_toggle.cget("fg_color"), COLORS["red"])
 
     def test_opening_account_page_auto_checks_saved_credentials(self):
         (self.data_dir / ".env").write_text(

@@ -9,10 +9,11 @@ import requests
 
 from studipsync.config import (
     friendly_sync_error,
+    is_vpn_required_response,
     new_files_detailed_by_date,
     sync_summary_stats,
 )
-from studipsync.studip_client import StudIPClient
+from studipsync.studip_client import StudIPClient, check_studip_vpn_required
 
 
 class SemesterResolutionTests(unittest.TestCase):
@@ -60,6 +61,24 @@ class FriendlyErrorAndStatsTests(unittest.TestCase):
         message = friendly_sync_error(error)
         self.assertIn("503", message)
         self.assertIn("Wartung", message)
+
+    def test_detects_vpn_notice_in_503_response(self):
+        response = requests.Response()
+        response.status_code = 503
+        response._content = (
+            b"<html><body>Stud.IP ist derzeit nur ueber das MLU-VPN erreichbar.</body></html>"
+        )
+        self.assertTrue(is_vpn_required_response(response))
+        error = requests.HTTPError("503 Server Error", response=response)
+        message = friendly_sync_error(error)
+        self.assertIn("MLU-VPN", message)
+
+    def test_check_studip_vpn_required_handles_network_errors(self):
+        with unittest.mock.patch(
+            "studipsync.studip_client.requests.get",
+            side_effect=requests.ConnectionError("offline"),
+        ):
+            self.assertFalse(check_studip_vpn_required())
 
     def test_computes_dashboard_summary_stats_and_course_details(self):
         with tempfile.TemporaryDirectory() as tmp:

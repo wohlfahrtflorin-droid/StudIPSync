@@ -14,7 +14,7 @@ import webbrowser
 
 import customtkinter as ctk
 from dotenv import dotenv_values, set_key
-from PIL import Image
+from PIL import Image, ImageDraw
 from tkinter import BooleanVar, StringVar, TclError, filedialog, messagebox
 import requests
 
@@ -23,10 +23,12 @@ from .app_paths import PROJECT_DIR, bundled_credentials_path, clear_user_data, d
 from .config import (
     DEFAULT_LOG_TEXT,
     MAX_LOG_LINES,
+    MLU_VPN_GUIDE_URL,
     append_log as _append_log_file,
     clear_log,
     file_signature as _file_signature,
     friendly_sync_error,
+    is_vpn_required_error,
     new_files_by_date,
     new_files_detailed_by_date,
     read_log_text,
@@ -34,7 +36,7 @@ from .config import (
 )
 from .drive_client import pick_drive_folder
 from .notifications import notify_new_files
-from .studip_client import StudIPClient
+from .studip_client import StudIPClient, check_studip_vpn_required
 from .sync import synchronize
 from .task_scheduler import (
     create_daily_task,
@@ -66,8 +68,33 @@ COLORS = {
     "log": ("#f8f7f3", "#131816"),
     "red_light": ("#fdeaea", "#361e20"),
     "red": ("#b3261e", "#e5736c"),
+    "red_dark": ("#8f1e18", "#c85a53"),
     "red_hover": ("#f8d4d4", "#472528"),
+    "amber_light": ("#fef6e4", "#332914"),
+    "amber": ("#b86e00", "#e5a93c"),
+    "amber_dark": ("#945700", "#c99028"),
 }
+
+SCHEDULE_TIME_PRESETS = [
+    "06:00",
+    "07:00",
+    "08:00",
+    "09:00",
+    "10:00",
+    "12:00",
+    "14:00",
+    "16:00",
+    "18:00",
+    "20:00",
+    "22:00",
+]
+
+WINDOWS_VPN_CLIENT_PATHS = (
+    Path(r"C:\Program Files (x86)\Cisco\Cisco Secure Client\UI\csc_ui.exe"),
+    Path(r"C:\Program Files\Cisco\Cisco Secure Client\UI\csc_ui.exe"),
+    Path(r"C:\Program Files (x86)\Cisco\Cisco AnyConnect Secure Mobility Client\vpnui.exe"),
+    Path(r"C:\Program Files\Cisco\Cisco AnyConnect Secure Mobility Client\vpnui.exe"),
+)
 
 
 def detect_windows_theme():
@@ -193,15 +220,35 @@ def ui_asset_path(name):
     return asset_path(Path("ui") / name)
 
 
+def open_vpn_client():
+    """Launch an installed Cisco VPN client or open Windows VPN settings."""
+    if sys.platform == "win32":
+        for candidate in WINDOWS_VPN_CLIENT_PATHS:
+            if candidate.is_file():
+                subprocess.Popen([str(candidate)], close_fds=True)
+                return
+        os.startfile("ms-settings:network-vpn")
+        return
+    webbrowser.open(MLU_VPN_GUIDE_URL)
+
+
 def studip_login_error(error):
     """Turn common Stud.IP authentication and connectivity errors into guidance."""
+    if is_vpn_required_error(error):
+        return (
+            "Stud.IP ist aktuell nur über das MLU-VPN erreichbar. "
+            "Bitte VPN verbinden und erneut versuchen."
+        )
     if isinstance(error, requests.HTTPError):
         response = error.response
         status = response.status_code if response is not None else None
         if status in (401, 403):
             return "Stud.IP hat die Anmeldung abgelehnt. Bitte Kennung und Passwort prüfen."
         if status == 503:
-            return "Stud.IP ist momentan wegen Wartung nicht erreichbar (HTTP 503)."
+            return (
+                "Stud.IP ist momentan nicht erreichbar (HTTP 503 – Wartung oder "
+                "MLU-VPN erforderlich)."
+            )
         if status is not None:
             return f"Stud.IP antwortete mit HTTP {status}. Bitte später erneut versuchen."
         return "Stud.IP konnte die Anmeldung nicht bestätigen (HTTP-Fehler ohne Statuscode)."
@@ -346,6 +393,7 @@ class StudIPSyncApp(ctk.CTk):
         self._refresh_dashboard_cards()
         self._load_schedule_state()
         self._check_for_updates()
+        self._check_studip_vpn_status()
         self.after_idle(self._center_window)
         self._show_page("overview")
         self._update_theme_toggle_ui()
@@ -518,20 +566,42 @@ class StudIPSyncApp(ctk.CTk):
         self._brand_image = self._load_image(asset_path("icon-64.png"), (30, 30))
         self._folder_image = self._load_ui_image("folder-button.png", (42, 42), "folder")
         self._delete_image = self._load_ui_image("delete-button.png", (42, 42), "delete")
+        self._power_icon = self._build_power_icon(size=20)
 
         self._build_sidebar()
 
         self.pages = {}
         for page in ("overview", "account", "files"):
             frame = ctk.CTkFrame(self.content, fg_color="transparent", corner_radius=0)
-            frame.grid(row=0, column=2, sticky="nsew", padx=(28, 32), pady=(30, 28))
             frame.grid_columnconfigure(0, weight=1)
             self.pages[page] = frame
-            frame.grid_remove()
 
         self._build_overview_page(self.pages["overview"])
         self._build_account_page(self.pages["account"])
         self._build_files_page(self.pages["files"])
+
+    @staticmethod
+    def _build_power_icon(size=20):
+        """Render a crisp anti-aliased white IEC power symbol."""
+        scale = 4
+        canvas = size * scale
+        image = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        stroke = max(2, round(canvas * 0.12))
+        margin = round(canvas * 0.16)
+        bbox = (margin, margin, canvas - margin, canvas - margin)
+        draw.arc(bbox, start=-50, end=230, fill=(255, 255, 255, 255), width=stroke)
+        cx = canvas // 2
+        top_y = round(canvas * 0.10)
+        mid_y = round(canvas * 0.50)
+        half = stroke // 2
+        draw.rounded_rectangle(
+            (cx - half, top_y, cx + half, mid_y),
+            radius=half,
+            fill=(255, 255, 255, 255),
+        )
+        resized = image.resize((size, size), Image.LANCZOS)
+        return ctk.CTkImage(light_image=resized, dark_image=resized, size=(size, size))
 
     def _build_sidebar(self):
         self.sidebar = ctk.CTkFrame(
@@ -560,7 +630,6 @@ class StudIPSyncApp(ctk.CTk):
         self.brand_copy = ctk.CTkFrame(
             self.brand_frame, fg_color="transparent", corner_radius=0
         )
-        self.brand_copy.grid(row=0, column=1, sticky="w")
         ctk.CTkLabel(
             self.brand_copy,
             text=APP_NAME,
@@ -574,7 +643,6 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=10),
         )
         self.brand_subtitle_label.grid(row=1, column=0, sticky="w")
-        self.brand_copy.grid_remove()
 
         self.navigation = ctk.CTkFrame(
             self.sidebar, fg_color="transparent", corner_radius=0, width=68
@@ -652,7 +720,7 @@ class StudIPSyncApp(ctk.CTk):
         self.sidebar_toggle.grid(row=4, column=0, sticky="sw", padx=12, pady=(0, 16))
 
     def _build_overview_page(self, overview):
-        overview.grid_rowconfigure(4, weight=1)
+        overview.grid_rowconfigure(5, weight=1)
 
         # Page header + quick open folder button
         overview_heading = ctk.CTkFrame(overview, fg_color="transparent", corner_radius=0)
@@ -687,7 +755,7 @@ class StudIPSyncApp(ctk.CTk):
         )
         self.open_target_button.grid(row=0, column=1, rowspan=2, sticky="e", padx=(12, 0))
 
-        # Update banner (hidden until update found)
+        # Update banner (only gridded when an update is actually available)
         self.update_banner = ctk.CTkFrame(
             overview,
             corner_radius=12,
@@ -695,7 +763,6 @@ class StudIPSyncApp(ctk.CTk):
             border_width=2,
             border_color=COLORS["green"],
         )
-        self.update_banner.grid(row=1, column=0, sticky="ew", pady=(16, 0))
         self.update_banner.grid_columnconfigure(0, weight=1)
         self.update_banner_label = ctk.CTkLabel(
             self.update_banner,
@@ -718,11 +785,71 @@ class StudIPSyncApp(ctk.CTk):
             command=self._start_update,
         )
         self.update_action_button.grid(row=0, column=1, sticky="e", padx=(0, 12), pady=9)
-        self.update_banner.grid_remove()
 
-        # 3-Card Status Strip
+        # VPN notice banner (only gridded when Stud.IP requires MLU-VPN)
+        self.vpn_banner = ctk.CTkFrame(
+            overview,
+            corner_radius=12,
+            fg_color=COLORS["amber_light"],
+            border_width=2,
+            border_color=COLORS["amber"],
+        )
+        self.vpn_banner.grid_columnconfigure(0, weight=1)
+        self.vpn_banner_label = ctk.CTkLabel(
+            self.vpn_banner,
+            text="Stud.IP ist aktuell nur über das MLU-VPN erreichbar.",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            anchor="w",
+        )
+        self.vpn_banner_label.grid(row=0, column=0, sticky="ew", padx=(16, 10), pady=10)
+        vpn_actions = ctk.CTkFrame(self.vpn_banner, fg_color="transparent", corner_radius=0)
+        vpn_actions.grid(row=0, column=1, sticky="e", padx=(0, 10), pady=8)
+        ctk.CTkButton(
+            vpn_actions,
+            text="VPN öffnen",
+            width=96,
+            height=30,
+            corner_radius=15,
+            fg_color=COLORS["amber"],
+            hover_color=COLORS["amber_dark"],
+            text_color="#ffffff",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=open_vpn_client,
+        ).grid(row=0, column=0, padx=(0, 6))
+        ctk.CTkButton(
+            vpn_actions,
+            text="Anleitung",
+            width=82,
+            height=30,
+            corner_radius=15,
+            fg_color=COLORS["surface"],
+            hover_color=COLORS["line"],
+            border_width=1,
+            border_color=COLORS["amber"],
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=lambda: webbrowser.open(MLU_VPN_GUIDE_URL),
+        ).grid(row=0, column=1, padx=(0, 6))
+        self.vpn_retry_button = ctk.CTkButton(
+            vpn_actions,
+            text="Erneut prüfen",
+            width=102,
+            height=30,
+            corner_radius=15,
+            fg_color=COLORS["surface"],
+            hover_color=COLORS["line"],
+            border_width=1,
+            border_color=COLORS["line"],
+            text_color=COLORS["ink_soft"],
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=self._check_studip_vpn_status,
+        )
+        self.vpn_retry_button.grid(row=0, column=2)
+
+        # 3-Card Status Strip (with integrated Automatik controls in Card 3)
         stats_row = ctk.CTkFrame(overview, fg_color="transparent", corner_radius=0)
-        stats_row.grid(row=2, column=0, sticky="ew", pady=(18, 0))
+        stats_row.grid(row=3, column=0, sticky="ew", pady=(16, 0))
         stats_row.grid_columnconfigure((0, 1, 2), weight=1, uniform="stats")
 
         def make_stat_card(col, title):
@@ -737,7 +864,7 @@ class StudIPSyncApp(ctk.CTk):
                 text_color=COLORS["muted_light"],
                 font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
                 anchor="w",
-            ).grid(row=0, column=0, sticky="ew", padx=16, pady=(13, 3))
+            ).grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 3))
             value_label = ctk.CTkLabel(
                 card,
                 text="—",
@@ -753,42 +880,96 @@ class StudIPSyncApp(ctk.CTk):
                 font=ctk.CTkFont(family="Segoe UI", size=11),
                 anchor="w",
             )
-            sub_label.grid(row=2, column=0, sticky="ew", padx=16, pady=(1, 13))
+            sub_label.grid(row=2, column=0, sticky="ew", padx=16, pady=(1, 12))
             return value_label, sub_label
 
         self.stat_target_value, self.stat_target_sub = make_stat_card(0, "Speicherziel")
         self.stat_files_value, self.stat_files_sub = make_stat_card(1, "Synchronisiert")
-        self.stat_auto_value, self.stat_auto_sub = make_stat_card(2, "Automatik")
 
-        # Main Sync + Schedule Card
-        actions = self._make_card(overview, row=3, column=0, sticky="ew", pady=(16, 0))
-
-        manual_sync = ctk.CTkFrame(actions, fg_color="transparent", corner_radius=0)
-        manual_sync.grid(row=0, column=0, sticky="ew", padx=20, pady=18)
-        manual_sync.grid_columnconfigure(0, weight=1)
+        # Card 3: Automatik (Power button + Uhrzeit selector)
+        auto_card = self._make_card(
+            stats_row, row=0, column=2, sticky="nsew", padx=(7, 0)
+        )
+        auto_header = ctk.CTkFrame(auto_card, fg_color="transparent", corner_radius=0)
+        auto_header.grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 4))
+        auto_header.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
-            manual_sync,
-            text="Manuelle Synchronisierung",
-            text_color=COLORS["ink"],
-            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
+            auto_header,
+            text="AUTOMATIK",
+            text_color=COLORS["muted_light"],
+            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+            anchor="w",
         ).grid(row=0, column=0, sticky="w")
+        self.schedule_status_label = ctk.CTkLabel(
+            auto_header,
+            text="Aus",
+            text_color=COLORS["red"],
+            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+            anchor="e",
+        )
+        self.schedule_status_label.grid(row=0, column=1, sticky="e")
+
+        auto_controls = ctk.CTkFrame(auto_card, fg_color="transparent", corner_radius=0)
+        auto_controls.grid(row=1, column=0, sticky="ew", padx=16, pady=(2, 12))
+        auto_controls.grid_columnconfigure(1, weight=1)
+
+        self.schedule_toggle = ctk.CTkButton(
+            auto_controls,
+            text="",
+            image=self._power_icon,
+            width=42,
+            height=42,
+            corner_radius=21,
+            fg_color=COLORS["red"],
+            hover_color=COLORS["red_dark"],
+            command=self._toggle_schedule,
+        )
+        self.schedule_toggle.grid(row=0, column=0, sticky="w", padx=(0, 12))
+
+        self.time_entry = ctk.CTkComboBox(
+            auto_controls,
+            values=SCHEDULE_TIME_PRESETS,
+            width=108,
+            height=36,
+            corner_radius=10,
+            border_width=2,
+            fg_color=COLORS["input_bg"],
+            border_color=COLORS["input_border"],
+            button_color=COLORS["line"],
+            button_hover_color=COLORS["green_light"],
+            dropdown_fg_color=COLORS["surface"],
+            dropdown_hover_color=COLORS["green_light"],
+            dropdown_text_color=COLORS["ink"],
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            justify="center",
+            command=self._on_schedule_time_selected,
+        )
+        self.time_entry.set("08:00")
+        self.time_entry.grid(row=0, column=1, sticky="ew")
+        self.time_entry._entry.bind("<Return>", self._on_schedule_time_changed, add="+")
+        self.time_entry._entry.bind("<FocusOut>", self._on_schedule_time_changed, add="+")
+
+        # Compact Sync Action Bar (button + conditional progress bar only)
+        sync_bar = ctk.CTkFrame(overview, fg_color="transparent", corner_radius=0)
+        sync_bar.grid(row=4, column=0, sticky="ew", pady=(14, 0))
+        sync_bar.grid_columnconfigure(0, weight=1)
+
         self.sync_button = ctk.CTkButton(
-            manual_sync,
+            sync_bar,
             text="Jetzt synchronisieren",
-            width=182,
-            height=40,
-            corner_radius=20,
+            height=42,
+            corner_radius=21,
             fg_color=COLORS["green"],
             hover_color=COLORS["green_dark"],
             text_color="#ffffff",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
             command=self._start_sync,
         )
-        self.sync_button.grid(row=0, column=1, sticky="e")
+        self.sync_button.grid(row=0, column=0, sticky="ew")
 
-        # Progress bar (hidden when idle)
-        self.progress_frame = ctk.CTkFrame(actions, fg_color="transparent", corner_radius=0)
-        self.progress_frame.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 14))
+        # Progress bar (only gridded while a sync is actively running)
+        self.progress_frame = ctk.CTkFrame(sync_bar, fg_color="transparent", corner_radius=0)
         self.progress_frame.grid_columnconfigure(0, weight=1)
         self.sync_progress_label = ctk.CTkLabel(
             self.progress_frame,
@@ -807,71 +988,13 @@ class StudIPSyncApp(ctk.CTk):
         )
         self.sync_progress_bar.grid(row=1, column=0, sticky="ew")
         self.sync_progress_bar.set(0)
-        self.progress_frame.grid_remove()
 
-        ctk.CTkFrame(actions, fg_color=COLORS["divider"], corner_radius=0, height=1).grid(
-            row=2, column=0, sticky="ew", padx=1
-        )
-
-        schedule_controls = ctk.CTkFrame(actions, fg_color="transparent", corner_radius=0)
-        schedule_controls.grid(row=3, column=0, sticky="ew", padx=20, pady=15)
-        schedule_controls.grid_columnconfigure(4, weight=1)
-        ctk.CTkLabel(
-            schedule_controls,
-            text="Täglich um",
-            text_color=COLORS["ink_soft"],
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-        ).grid(row=0, column=0, sticky="w", padx=(0, 12))
-        self.time_entry = ctk.CTkEntry(
-            schedule_controls,
-            width=84,
-            height=36,
-            corner_radius=8,
-            border_width=2,
-            placeholder_text="08:00",
-            fg_color=COLORS["input_bg"],
-            border_color=COLORS["input_border"],
-            text_color=COLORS["ink"],
-            justify="center",
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-        )
-        self.time_entry.insert(0, "08:00")
-        self.time_entry.grid(row=0, column=1, sticky="w")
-        self._bind_entry_focus(self.time_entry)
-        self.time_entry.bind("<Return>", self._on_schedule_time_changed, add="+")
-        self.time_entry.bind("<FocusOut>", self._on_schedule_time_changed, add="+")
-
-        self.schedule_toggle = ctk.CTkSwitch(
-            schedule_controls,
-            text="",
-            variable=self.schedule_enabled,
-            onvalue=True,
-            offvalue=False,
-            progress_color=COLORS["green"],
-            fg_color=COLORS["input_border"],
-            button_color=COLORS["surface"],
-            button_hover_color=COLORS["line"],
-            switch_width=38,
-            switch_height=22,
-            width=38,
-            height=22,
-            command=self._toggle_schedule,
-        )
-        self.schedule_toggle.grid(row=0, column=2, sticky="w", padx=(28, 0))
-        self.schedule_status_label = ctk.CTkLabel(
-            schedule_controls,
-            text="Deaktiviert",
-            text_color=COLORS["muted"],
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-        )
-        self.schedule_status_label.grid(row=0, column=3, sticky="w", padx=(10, 0))
-
-        # Activity Log Card
-        log_card = self._make_card(overview, row=4, column=0, sticky="nsew", pady=(16, 0))
+        # Activity Log Card (expands to fill remaining space)
+        log_card = self._make_card(overview, row=5, column=0, sticky="nsew", pady=(14, 0))
         log_card.grid_rowconfigure(1, weight=1)
 
         log_header = ctk.CTkFrame(log_card, fg_color="transparent", corner_radius=0)
-        log_header.grid(row=0, column=0, sticky="ew", padx=20, pady=(16, 10))
+        log_header.grid(row=0, column=0, sticky="ew", padx=20, pady=(14, 8))
         log_header.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             log_header,
@@ -902,7 +1025,7 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Consolas", size=12),
             wrap="word",
         )
-        self.log_box.grid(row=1, column=0, sticky="nsew", padx=20, pady=(0, 18))
+        self.log_box.grid(row=1, column=0, sticky="nsew", padx=20, pady=(0, 16))
         self._apply_log_theme_tags()
         self._set_log_box_text(DEFAULT_LOG_TEXT)
         self._last_log_signature = None
@@ -939,7 +1062,6 @@ class StudIPSyncApp(ctk.CTk):
         self.studip_status_pill = ctk.CTkFrame(
             studip_heading, fg_color=COLORS["track"], corner_radius=12
         )
-        self.studip_status_pill.grid(row=0, column=1, sticky="e")
         self.studip_status_label = ctk.CTkLabel(
             self.studip_status_pill,
             text="",
@@ -948,7 +1070,6 @@ class StudIPSyncApp(ctk.CTk):
             anchor="e",
         )
         self.studip_status_label.grid(row=0, column=0, padx=10, pady=3)
-        self.studip_status_pill.grid_remove()
 
         credentials = ctk.CTkFrame(studip_card, fg_color="transparent", corner_radius=0)
         credentials.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 20))
@@ -1032,10 +1153,6 @@ class StudIPSyncApp(ctk.CTk):
             justify="left",
             wraplength=560,
         )
-        self.studip_status_detail_label.grid(
-            row=2, column=0, sticky="ew", padx=20, pady=(0, 16)
-        )
-        self.studip_status_detail_label.grid_remove()
 
         # Target Card with custom high-contrast pill switcher
         drive_card = self._make_card(account, row=2, column=0, sticky="ew", pady=(16, 0))
@@ -1399,15 +1516,23 @@ class StudIPSyncApp(ctk.CTk):
             text=stats["last_sync"] or "Noch kein abgeschlossener Lauf"
         )
 
-        if self.schedule_enabled.get():
-            self.stat_auto_value.configure(text="● Aktiviert", text_color=COLORS["green"])
-            self.stat_auto_sub.configure(text=f"Täglich um {self._scheduled_time} Uhr")
-        else:
-            self.stat_auto_value.configure(text="Deaktiviert", text_color=COLORS["muted"])
-            self.stat_auto_sub.configure(text="Nur manueller Start")
+        self._update_schedule_button_appearance()
 
         self.open_target_button.configure(
             state="normal" if self._target_is_configured() else "disabled"
+        )
+
+    def _update_schedule_button_appearance(self):
+        if not hasattr(self, "schedule_toggle"):
+            return
+        enabled = bool(self.schedule_enabled.get())
+        self.schedule_toggle.configure(
+            fg_color=COLORS["green"] if enabled else COLORS["red"],
+            hover_color=COLORS["green_dark"] if enabled else COLORS["red_dark"],
+        )
+        self.schedule_status_label.configure(
+            text="Aktiv" if enabled else "Aus",
+            text_color=COLORS["green"] if enabled else COLORS["red"],
         )
 
     def _open_target_folder(self):
@@ -1432,8 +1557,10 @@ class StudIPSyncApp(ctk.CTk):
 
     def _show_page(self, page):
         for frame in self.pages.values():
-            frame.grid_remove()
-        self.pages[page].grid()
+            frame.grid_forget()
+        self.pages[page].grid(
+            row=0, column=2, sticky="nsew", padx=(28, 32), pady=(30, 28)
+        )
         self.current_page = page
         self._update_navigation()
         if page == "files":
@@ -1477,9 +1604,9 @@ class StudIPSyncApp(ctk.CTk):
             padx=(0, 9) if self.sidebar_expanded else 7
         )
         if self.sidebar_expanded:
-            self.brand_copy.grid()
+            self.brand_copy.grid(row=0, column=1, sticky="w")
         else:
-            self.brand_copy.grid_remove()
+            self.brand_copy.grid_forget()
         for nav_row in self.nav_rows.values():
             nav_row.configure(width=width)
         self.sidebar_toggle.configure(
@@ -1694,18 +1821,20 @@ class StudIPSyncApp(ctk.CTk):
             else:
                 pill_bg = COLORS["track"]
             self.studip_status_pill.configure(fg_color=pill_bg)
-            self.studip_status_pill.grid()
+            self.studip_status_pill.grid(row=0, column=1, sticky="e")
         else:
-            self.studip_status_pill.grid_remove()
+            self.studip_status_pill.grid_forget()
 
         if detail:
             self.studip_status_detail_label.configure(
                 text=detail, text_color=detail_color or COLORS["red"]
             )
-            self.studip_status_detail_label.grid()
+            self.studip_status_detail_label.grid(
+                row=2, column=0, sticky="ew", padx=20, pady=(0, 16)
+            )
         else:
             self.studip_status_detail_label.configure(text="")
-            self.studip_status_detail_label.grid_remove()
+            self.studip_status_detail_label.grid_forget()
 
     def _cancel_studip_auto_check(self):
         if self._studip_check_after_id is not None:
@@ -2065,7 +2194,7 @@ class StudIPSyncApp(ctk.CTk):
         self.sync_progress_label.configure(text="Verbinde mit Stud.IP …")
         self.sync_progress_bar.configure(mode="indeterminate")
         self.sync_progress_bar.start()
-        self.progress_frame.grid()
+        self.progress_frame.grid(row=1, column=0, sticky="ew", pady=(10, 0))
 
         def on_progress(current, total, text):
             self.event_queue.put(("sync_progress", current, total, text))
@@ -2104,15 +2233,14 @@ class StudIPSyncApp(ctk.CTk):
     def _set_schedule_state(self, enabled, schedule_time=None):
         self.schedule_enabled.set(enabled)
         self.schedule_toggle.configure(state="normal")
-        self.schedule_status_label.configure(
-            text="Aktiviert" if enabled else "Deaktiviert",
-            text_color=COLORS["green"] if enabled else COLORS["muted"],
-        )
         if schedule_time:
-            self.time_entry.delete(0, "end")
-            self.time_entry.insert(0, schedule_time)
+            self.time_entry.set(schedule_time)
             self._scheduled_time = schedule_time
+        self._update_schedule_button_appearance()
         self._refresh_dashboard_cards()
+
+    def _on_schedule_time_selected(self, _value):
+        self._on_schedule_time_changed()
 
     def _on_schedule_time_changed(self, _event=None):
         if not self.schedule_enabled.get():
@@ -2121,13 +2249,14 @@ class StudIPSyncApp(ctk.CTk):
         if not new_time or new_time == self._scheduled_time:
             return
         if not self._enable_schedule(show_confirmation=False):
-            self.time_entry.delete(0, "end")
-            self.time_entry.insert(0, self._scheduled_time)
+            self.time_entry.set(self._scheduled_time)
 
     def _toggle_schedule(self):
-        enabled = bool(self.schedule_enabled.get())
-        succeeded = self._enable_schedule() if enabled else self._disable_schedule()
-        self._set_schedule_state(enabled if succeeded else not enabled)
+        target_enabled = not bool(self.schedule_enabled.get())
+        succeeded = (
+            self._enable_schedule() if target_enabled else self._disable_schedule()
+        )
+        self._set_schedule_state(target_enabled if succeeded else not target_enabled)
 
     def _enable_schedule(self, show_confirmation=True):
         if not self.username or not self.password:
@@ -2239,6 +2368,24 @@ class StudIPSyncApp(ctk.CTk):
         self.check_update_button.configure(state="disabled", text="Prüfe …")
         self._check_for_updates(manual=True)
 
+    def _check_studip_vpn_status(self):
+        if hasattr(self, "vpn_retry_button"):
+            self.vpn_retry_button.configure(state="disabled", text="Prüfe …")
+
+        def worker():
+            required = check_studip_vpn_required()
+            self.event_queue.put(("vpn_status", required))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _set_vpn_banner_visible(self, visible):
+        if hasattr(self, "vpn_retry_button"):
+            self.vpn_retry_button.configure(state="normal", text="Erneut prüfen")
+        if visible:
+            self.vpn_banner.grid(row=2, column=0, sticky="ew", pady=(14, 0))
+        else:
+            self.vpn_banner.grid_forget()
+
     def _show_update_banner(self, update):
         self._available_update = update
         self.update_banner_label.configure(
@@ -2249,7 +2396,7 @@ class StudIPSyncApp(ctk.CTk):
             state="normal",
             text="Update installieren" if has_installer else "Download öffnen",
         )
-        self.update_banner.grid()
+        self.update_banner.grid(row=1, column=0, sticky="ew", pady=(14, 0))
         if getattr(sys, "frozen", False) and has_installer and not self._is_updating:
             self.update_banner_label.configure(
                 text=f"Update auf v{update['version']} wird automatisch installiert …"
@@ -2295,7 +2442,11 @@ class StudIPSyncApp(ctk.CTk):
                     self.is_syncing = False
                     self.sync_button.configure(state="normal", text="Jetzt synchronisieren")
                     self.sync_progress_bar.stop()
-                    self.progress_frame.grid_remove()
+                    self.progress_frame.grid_forget()
+                    if success:
+                        self._set_vpn_banner_visible(False)
+                    elif "MLU-VPN" in (message or ""):
+                        self._set_vpn_banner_visible(True)
                     self._load_log_from_disk()
                     self._render_new_files()
                     self._refresh_dashboard_cards()
@@ -2312,6 +2463,8 @@ class StudIPSyncApp(ctk.CTk):
                         self.sync_progress_bar.set(min(1.0, current / total))
                 elif isinstance(event, tuple) and event[0] == "update_available":
                     self._show_update_banner(event[1])
+                elif isinstance(event, tuple) and event[0] == "vpn_status":
+                    self._set_vpn_banner_visible(bool(event[1]))
                 elif isinstance(event, tuple) and event[0] == "manual_update_check_done":
                     _, update, error = event
                     self.check_update_button.configure(

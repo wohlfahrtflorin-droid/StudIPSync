@@ -8,6 +8,37 @@ import requests
 
 MAX_LOG_LINES = 500
 DEFAULT_LOG_TEXT = "Bereit. Die Automatik läuft über die Windows-Aufgabenplanung.\n"
+MLU_VPN_GUIDE_URL = "https://www.itz.uni-halle.de/dienstleistungen/virtual_private_network/"
+_VPN_RESPONSE_KEYWORDS = (
+    "vpn",
+    "virtual private network",
+    "uni-netz",
+    "universitätsnetz",
+    "campusnetz",
+    "anyconnect",
+    "cisco",
+)
+
+
+def is_vpn_required_response(response):
+    """Return True if an HTTP response indicates Stud.IP requires a VPN connection."""
+    if response is None:
+        return False
+    status = getattr(response, "status_code", None)
+    if status not in (403, 503):
+        return False
+    text = getattr(response, "text", None)
+    if not isinstance(text, str) or not text:
+        return False
+    lowered = text.lower()
+    return any(keyword in lowered for keyword in _VPN_RESPONSE_KEYWORDS)
+
+
+def is_vpn_required_error(error):
+    """Return True if a requests HTTPError was caused by a Stud.IP VPN gate."""
+    if isinstance(error, requests.HTTPError):
+        return is_vpn_required_response(error.response)
+    return False
 
 
 def friendly_sync_error(error):
@@ -15,10 +46,15 @@ def friendly_sync_error(error):
     if isinstance(error, requests.HTTPError):
         response = error.response
         status = response.status_code if response is not None else None
+        if is_vpn_required_response(response):
+            return (
+                "Stud.IP ist aktuell nur über das MLU-VPN erreichbar. "
+                "Bitte VPN verbinden und erneut versuchen."
+            )
         if status == 503:
             return (
-                "Stud.IP ist momentan nicht erreichbar (HTTP 503 – Wartung oder "
-                "Überlastung). Bitte später erneut versuchen."
+                "Stud.IP ist momentan nicht erreichbar (HTTP 503 – Wartung, "
+                "Überlastung oder ggf. MLU-VPN erforderlich). Bitte später erneut versuchen."
             )
         if status in (500, 502, 504):
             return (
