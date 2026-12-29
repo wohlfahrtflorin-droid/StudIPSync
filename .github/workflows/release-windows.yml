@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -59,12 +61,26 @@ jobs:
         run: |
           $initPath = Join-Path $PWD "studipsync\__init__.py"
           $content = Get-Content $initPath -Raw
-          if ($content -match '__version__\s*=\s*"(\d+)\.(\d+)(?:\.\d+)?"') {
-            $majorMinor = "$($Matches[1]).$($Matches[2])"
+          if ($content -match '__version__\s*=\s*"(\d+)(?:\.(\d+))?') {
+            $major = [int]$Matches[1]
+            $minMinor = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
           } else {
-            $majorMinor = "1.2"
+            $major = 1
+            $minMinor = 0
           }
-          $releaseVersion = "$majorMinor.${{ github.run_number }}"
+
+          $maxExistingMinor = -1
+          foreach ($tag in (git tag --list "v$major.*")) {
+            if ($tag -match "^v$major\.(\d+)(?:\.\d+)?$") {
+              $minor = [int]$Matches[1]
+              if ($minor -gt $maxExistingMinor) {
+                $maxExistingMinor = $minor
+              }
+            }
+          }
+
+          $nextMinor = [Math]::Max($minMinor, $maxExistingMinor + 1)
+          $releaseVersion = "$major.$nextMinor"
           $updated = $content -replace '__version__\s*=\s*"[^"]+"', "__version__ = `"$releaseVersion`""
           [System.IO.File]::WriteAllText($initPath, $updated)
           "version=$releaseVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
