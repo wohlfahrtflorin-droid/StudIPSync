@@ -112,6 +112,7 @@ class DriveClient:
         self.project_dir = Path(project_dir)
         self.root_folder_id = root_folder_id
         self.drive = build("drive", "v3", credentials=self._credentials())
+        self._course_folders_cache = None
 
     def _credentials(self):
         """Lädt `token.json` oder führt einmalig den Google-OAuth-Flow aus."""
@@ -132,20 +133,42 @@ class DriveClient:
         token_path.write_text(credentials.to_json(), encoding="utf-8")
         return credentials
 
-    def ensure_course_folder(self, course_name):
-        """Gibt den Kursordner zurück und erstellt ihn bei Bedarf."""
-        safe_name = course_name.replace("'", "\\'")
+    def _load_course_folders_cache(self):
+        """Lädt alle vorhandenen Kursordner im Zielordner in einem API-Durchlauf."""
+        cache = {}
+        page_token = None
         query = (
-            f"name='{safe_name}' and '{self.root_folder_id}' in parents "
+            f"'{self.root_folder_id}' in parents "
             "and mimeType='application/vnd.google-apps.folder' and trashed=false"
         )
-        result = self.drive.files().list(
-            q=query,
-            fields="files(id,name)",
-        ).execute()
-        folders = result.get("files", [])
-        if folders:
-            return folders[0]["id"]
+        while True:
+            parameters = {
+                "q": query,
+                "fields": "nextPageToken,files(id,name)",
+                "pageSize": 1000,
+            }
+            if page_token:
+                parameters["pageToken"] = page_token
+            result = self.drive.files().list(**parameters).execute()
+            for folder in result.get("files", []):
+                name = folder.get("name")
+                folder_id = folder.get("id")
+                if name and folder_id and name not in cache:
+                    cache[name] = folder_id
+            page_token = result.get("nextPageToken")
+            if not page_token:
+                break
+        self._course_folders_cache = cache
+        return cache
+
+    def ensure_course_folder(self, course_name):
+        """Gibt den Kursordner zurück und erstellt ihn bei Bedarf."""
+        cache = getattr(self, "_course_folders_cache", None)
+        if cache is None:
+            cache = self._load_course_folders_cache()
+        existing_id = cache.get(course_name)
+        if existing_id:
+            return existing_id
 
         folder = self.drive.files().create(
             body={
@@ -155,6 +178,7 @@ class DriveClient:
             },
             fields="id",
         ).execute()
+        cache[course_name] = folder["id"]
         return folder["id"]
 
     def list_course_files(self, folder_id):
@@ -165,6 +189,7 @@ class DriveClient:
             parameters = {
                 "q": f"'{folder_id}' in parents and trashed=false",
                 "fields": "nextPageToken,files(id,name,mimeType)",
+                "pageSize": 1000,
             }
             if page_token:
                 parameters["pageToken"] = page_token

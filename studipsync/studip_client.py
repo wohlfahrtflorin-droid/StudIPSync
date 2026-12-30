@@ -7,6 +7,7 @@ Dadurch kann der Stud.IP-Zugriff unabhängig getestet und erklärt werden.
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import threading
 import time
 
 import requests
@@ -117,12 +118,21 @@ class StudIPClient:
             for membership in memberships
         ]
 
+        thread_local = threading.local()
+
+        def get_thread_session():
+            session = getattr(thread_local, "session", None)
+            if session is None:
+                session = requests.Session()
+                session.auth = self.session.auth
+                session.headers.update({"Accept": "application/vnd.api+json"})
+                thread_local.session = session
+            return session
+
         def inspect_course(course_id):
             # requests.Session ist nicht für parallele Nutzung vorgesehen.
-            # Jeder Thread erhält deshalb eine eigene Sitzung.
-            course_session = requests.Session()
-            course_session.auth = self.session.auth
-            course_session.headers.update({"Accept": "application/vnd.api+json"})
+            # Jeder Worker-Thread behält aber eine eigene Keep-Alive-Sitzung.
+            course_session = get_thread_session()
             data = self._get_response(
                 course_session,
                 f"{API_URL}/courses/{course_id}",
@@ -156,21 +166,46 @@ class StudIPClient:
                 if course is not None
             ]
 
-    def file_refs(self, course_id):
-        """Lädt alle Datei-Referenzen eines Kurses, inklusive Pagination."""
+    def _file_refs_with_session(self, session, course_id):
+        """Lädt alle Datei-Referenzen eines Kurses über eine gegebene Session."""
         file_refs = []
         offset = 0
         while True:
-            payload = self.get_json(
+            payload = self._get_response(
+                session,
                 f"{API_URL}/courses/{course_id}/file-refs",
                 params={"page[limit]": 100, "page[offset]": offset},
-            )
+            ).json()
             page = payload.get("data", [])
             file_refs.extend(page)
             total = payload.get("meta", {}).get("page", {}).get("total")
             if not page or (total is not None and len(file_refs) >= total):
                 return file_refs
             offset += len(page)
+
+    def file_refs(self, course_id):
+        """Lädt alle Datei-Referenzen eines Kurses, inklusive Pagination."""
+        return self._file_refs_with_session(self.session, course_id)
+
+    def file_refs_for_courses(self, course_ids, max_workers=6):
+        """Lädt die Datei-Referenzen mehrerer Kurse parallel mit Keep-Alive-Sessions."""
+        course_ids = list(course_ids)
+        if len(course_ids) <= 1:
+            return {cid: self.file_refs(cid) for cid in course_ids}
+
+        thread_local = threading.local()
+
+        def fetch(course_id):
+            session = getattr(thread_local, "session", None)
+            if session is None:
+                session = requests.Session()
+                session.auth = self.session.auth
+                session.headers.update({"Accept": "application/vnd.api+json"})
+                thread_local.session = session
+            return course_id, self._file_refs_with_session(session, course_id)
+
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(course_ids))) as executor:
+            return dict(executor.map(fetch, course_ids))
 
     def course_events(self, course_id):
         """Lädt alle Termine eines Kurses, inklusive Pagination."""

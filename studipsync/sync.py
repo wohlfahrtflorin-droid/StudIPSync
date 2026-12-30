@@ -93,6 +93,15 @@ def synchronize(project_dir=PROJECT_DIR, log=print, progress=None):
     new_files = []
 
     total_courses = len(courses)
+    if total_courses > 1 and hasattr(studip, "file_refs_for_courses"):
+        if progress:
+            progress(0, total_courses, f"Lade Dateilisten für {total_courses} Kurse …")
+        prefetched_refs = studip.file_refs_for_courses(
+            [course_id for course_id, _ in courses]
+        )
+    else:
+        prefetched_refs = None
+
     for course_index, (course_id, course_name) in enumerate(courses, start=1):
         if progress:
             progress(course_index, total_courses, f"Prüfe Kurs {course_index}/{total_courses}: {course_name}")
@@ -102,9 +111,14 @@ def synchronize(project_dir=PROJECT_DIR, log=print, progress=None):
         drive_file_ids = {item["id"] for item in drive_files}
         claimed_drive_file_ids = set()
         present_state_keys = set()
+        raw_refs = (
+            prefetched_refs[course_id]
+            if prefetched_refs is not None
+            else studip.file_refs(course_id)
+        )
         file_refs = [
             file_ref
-            for file_ref in studip.file_refs(course_id)
+            for file_ref in raw_refs
             if file_ref["attributes"].get("is-downloadable", True)
         ]
 
