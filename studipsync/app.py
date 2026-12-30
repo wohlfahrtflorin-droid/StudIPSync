@@ -15,6 +15,7 @@ import webbrowser
 import customtkinter as ctk
 from dotenv import dotenv_values, set_key
 from PIL import Image, ImageDraw
+import tkinter as tk
 from tkinter import BooleanVar, StringVar, TclError, filedialog, messagebox
 import requests
 
@@ -34,6 +35,7 @@ from .config import (
     read_log_text,
     sync_summary_stats,
 )
+from .feedback import FEEDBACK_CATEGORIES, FeedbackError, submit_feedback
 from .notifications import notify_new_files, notify_update_installing
 from .studip_client import StudIPClient, check_studip_vpn_required
 from .task_scheduler import (
@@ -769,6 +771,20 @@ class StudIPSyncApp(ctk.CTk):
             self.nav_rows[page] = nav_row
             self.nav_indicators[page] = indicator
 
+        self.feedback_button = ctk.CTkButton(
+            self.sidebar,
+            text="✉",
+            width=44,
+            height=40,
+            corner_radius=8,
+            fg_color="transparent",
+            hover_color=COLORS["green_light"],
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Segoe UI", size=16),
+            command=self._open_feedback_modal,
+        )
+        self.feedback_button.grid(row=3, column=0, sticky="sw", padx=12, pady=(0, 6))
+
         self.theme_toggle = ctk.CTkButton(
             self.sidebar,
             text="☾",
@@ -781,7 +797,7 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=16),
             command=self._toggle_theme,
         )
-        self.theme_toggle.grid(row=3, column=0, sticky="sw", padx=12, pady=(0, 6))
+        self.theme_toggle.grid(row=4, column=0, sticky="sw", padx=12, pady=(0, 6))
 
         self.sidebar_toggle = ctk.CTkButton(
             self.sidebar,
@@ -795,7 +811,7 @@ class StudIPSyncApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=22),
             command=self._toggle_sidebar,
         )
-        self.sidebar_toggle.grid(row=4, column=0, sticky="sw", padx=12, pady=(0, 16))
+        self.sidebar_toggle.grid(row=5, column=0, sticky="sw", padx=12, pady=(0, 16))
 
     def _build_overview_page(self, overview):
         overview.grid_rowconfigure(5, weight=1)
@@ -1467,6 +1483,13 @@ class StudIPSyncApp(ctk.CTk):
     def _update_theme_toggle_ui(self):
         is_dark = self._theme_mode == "dark"
         if self.sidebar_expanded:
+            self.feedback_button.configure(
+                text="✉  Feedback",
+                width=180,
+                anchor="w",
+                font=ctk.CTkFont(family="Segoe UI", size=12),
+            )
+            self.feedback_button.grid_configure(padx=16)
             self.theme_toggle.configure(
                 text="☀  Hellmodus" if is_dark else "☾  Dunkelmodus",
                 width=180,
@@ -1475,6 +1498,13 @@ class StudIPSyncApp(ctk.CTk):
             )
             self.theme_toggle.grid_configure(padx=16)
         else:
+            self.feedback_button.configure(
+                text="✉",
+                width=44,
+                anchor="center",
+                font=ctk.CTkFont(family="Segoe UI", size=16),
+            )
+            self.feedback_button.grid_configure(padx=12)
             self.theme_toggle.configure(
                 text="☀" if is_dark else "☾",
                 width=44,
@@ -2721,11 +2751,561 @@ class StudIPSyncApp(ctk.CTk):
                 elif isinstance(event, tuple) and event[0] == "setup_folder_result":
                     _, folder_id, folder_name, error = event
                     self._setup_folder_result(folder_id, folder_name, error)
+                elif isinstance(event, tuple) and event[0] == "feedback_result":
+                    _, issue_number, error = event
+                    self._on_feedback_result(issue_number, error)
                 else:
                     self._append_log(event)
         except queue.Empty:
             pass
         self._event_queue_after_id = self.after(100, self._process_events)
+
+    # ------------------------------------------------------------------
+    # Feedback modal & optional visual area selector
+    # ------------------------------------------------------------------
+
+    _FEEDBACK_PLACEHOLDER = "Was ist dir aufgefallen oder was wünschst du dir?"
+
+    def _open_feedback_modal(self):
+        existing = getattr(self, "_feedback_dialog", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.deiconify()
+                    existing.lift()
+                    existing.focus_force()
+                    return
+            except TclError:
+                pass
+
+        self._feedback_selection = None
+        self._feedback_submitting = False
+        self._feedback_has_placeholder = True
+
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Feedback – Stud.IPSync")
+        dialog.configure(fg_color=COLORS["surface"])
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        self._feedback_dialog = dialog
+
+        width, height = 500, 490
+        self.update_idletasks()
+        x = self.winfo_rootx() + max(20, (self.winfo_width() - width) // 2)
+        y = self.winfo_rooty() + max(20, (self.winfo_height() - height) // 2)
+        dialog.geometry(f"{width}x{height}+{x}+{y}")
+
+        container = ctk.CTkFrame(dialog, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=22, pady=18)
+        container.grid_columnconfigure(0, weight=1)
+        container.grid_rowconfigure(3, weight=1)
+
+        # Header
+        header = ctk.CTkFrame(container, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        header.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            header,
+            text="Feedback",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkButton(
+            header,
+            text="✕",
+            width=30,
+            height=30,
+            corner_radius=6,
+            fg_color="transparent",
+            hover_color=COLORS["track"],
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Segoe UI", size=13),
+            command=self._close_feedback_modal,
+        ).grid(row=0, column=1, sticky="e")
+
+        # Category selector
+        self._feedback_cat_map = {label: key for key, label in FEEDBACK_CATEGORIES}
+        cat_labels = [label for _key, label in FEEDBACK_CATEGORIES]
+        self._feedback_category_var = StringVar(value=cat_labels[0])
+        cat_row = ctk.CTkSegmentedButton(
+            container,
+            values=cat_labels,
+            variable=self._feedback_category_var,
+            fg_color=COLORS["track"],
+            selected_color=COLORS["green"],
+            selected_hover_color=COLORS["green_dark"],
+            unselected_color=COLORS["track"],
+            unselected_hover_color=COLORS["green_light"],
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+        )
+        cat_row.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+
+        # Optional selected area chip (hidden until user marks an area)
+        self._feedback_sel_frame = ctk.CTkFrame(
+            container,
+            fg_color=COLORS["green_light"],
+            border_width=1,
+            border_color=COLORS["line"],
+            corner_radius=8,
+        )
+        self._feedback_sel_frame.grid_columnconfigure(0, weight=1)
+        self._feedback_sel_title = ctk.CTkLabel(
+            self._feedback_sel_frame,
+            text="Markierter Bereich",
+            text_color=COLORS["ink"],
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            anchor="w",
+        )
+        self._feedback_sel_title.grid(row=0, column=0, sticky="ew", padx=(10, 6), pady=(6, 0))
+        self._feedback_sel_excerpt = ctk.CTkLabel(
+            self._feedback_sel_frame,
+            text="",
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            anchor="w",
+            wraplength=310,
+            justify="left",
+        )
+        self._feedback_sel_excerpt.grid(row=1, column=0, sticky="ew", padx=(10, 6), pady=(0, 6))
+        sel_actions = ctk.CTkFrame(self._feedback_sel_frame, fg_color="transparent")
+        sel_actions.grid(row=0, column=1, rowspan=2, sticky="e", padx=(0, 8), pady=6)
+        ctk.CTkButton(
+            sel_actions,
+            text="Neu markieren",
+            width=96,
+            height=26,
+            corner_radius=6,
+            fg_color="transparent",
+            hover_color=COLORS["track"],
+            text_color=COLORS["green"],
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            command=self._start_feedback_area_select,
+        ).pack(side="left", padx=(0, 4))
+        ctk.CTkButton(
+            sel_actions,
+            text="✕",
+            width=26,
+            height=26,
+            corner_radius=6,
+            fg_color="transparent",
+            hover_color=COLORS["track"],
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            command=self._clear_feedback_selection,
+        ).pack(side="left")
+
+        # Message textbox with placeholder
+        self._feedback_textbox = ctk.CTkTextbox(
+            container,
+            height=135,
+            corner_radius=8,
+            fg_color=COLORS["input_bg"],
+            border_width=1,
+            border_color=COLORS["input_border"],
+            text_color=COLORS["muted_light"],
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            wrap="word",
+        )
+        self._feedback_textbox.grid(row=3, column=0, sticky="nsew", pady=(0, 10))
+        self._feedback_textbox.insert("1.0", self._FEEDBACK_PLACEHOLDER)
+        self._feedback_textbox.bind("<FocusIn>", self._on_feedback_focus_in)
+        self._feedback_textbox.bind("<FocusOut>", self._on_feedback_focus_out)
+
+        # Optional anonymized sync log checkbox
+        self._feedback_include_log_var = BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            container,
+            text="Letzte Sync-Log-Zeilen anhängen (Pfade & Zugangsdaten anonymisiert)",
+            variable=self._feedback_include_log_var,
+            text_color=COLORS["ink_soft"],
+            fg_color=COLORS["green"],
+            hover_color=COLORS["green_dark"],
+            border_color=COLORS["input_border"],
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            checkbox_width=18,
+            checkbox_height=18,
+        ).grid(row=4, column=0, sticky="w", pady=(0, 10))
+
+        # Privacy note
+        ctk.CTkLabel(
+            container,
+            text=(
+                "Hinweis: Deine Meldung wird automatisch als öffentliches GitHub-Issue "
+                "gespeichert – bitte gib keine persönlichen Daten (wie Name, Kennung "
+                "oder E-Mail-Adresse) ein."
+            ),
+            text_color=COLORS["muted"],
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            wraplength=456,
+            justify="left",
+            anchor="w",
+        ).grid(row=5, column=0, sticky="ew", pady=(0, 10))
+
+        # Status banner (hidden initially)
+        self._feedback_status_label = ctk.CTkLabel(
+            container,
+            text="",
+            corner_radius=6,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            wraplength=440,
+            justify="left",
+            anchor="w",
+            padx=10,
+            pady=6,
+        )
+
+        # Footer row
+        footer = ctk.CTkFrame(container, fg_color="transparent")
+        footer.grid(row=7, column=0, sticky="ew", pady=(4, 0))
+        footer.grid_columnconfigure(1, weight=1)
+
+        self._feedback_select_area_btn = ctk.CTkButton(
+            footer,
+            text="Bereich markieren",
+            width=132,
+            height=34,
+            corner_radius=8,
+            fg_color="transparent",
+            border_width=1,
+            border_color=COLORS["input_border"],
+            hover_color=COLORS["track"],
+            text_color=COLORS["ink_soft"],
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            command=self._start_feedback_area_select,
+        )
+        self._feedback_select_area_btn.grid(row=0, column=0, sticky="w")
+
+        right_btns = ctk.CTkFrame(footer, fg_color="transparent")
+        right_btns.grid(row=0, column=2, sticky="e")
+        ctk.CTkButton(
+            right_btns,
+            text="Abbrechen",
+            width=96,
+            height=34,
+            corner_radius=8,
+            fg_color="transparent",
+            border_width=1,
+            border_color=COLORS["input_border"],
+            hover_color=COLORS["track"],
+            text_color=COLORS["ink_soft"],
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            command=self._close_feedback_modal,
+        ).pack(side="left", padx=(0, 8))
+
+        self._feedback_submit_btn = ctk.CTkButton(
+            right_btns,
+            text="Absenden",
+            width=104,
+            height=34,
+            corner_radius=8,
+            fg_color=COLORS["green"],
+            hover_color=COLORS["green_dark"],
+            text_color="#ffffff",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=self._submit_feedback_form,
+        )
+        self._feedback_submit_btn.pack(side="left")
+
+        dialog.protocol("WM_DELETE_WINDOW", self._close_feedback_modal)
+        dialog.bind("<Escape>", lambda _e: self._close_feedback_modal())
+        dialog.grab_set()
+        dialog.focus_force()
+
+    def _on_feedback_focus_in(self, _event=None):
+        if self._feedback_has_placeholder:
+            self._feedback_textbox.delete("1.0", "end")
+            self._feedback_textbox.configure(text_color=COLORS["ink"])
+            self._feedback_has_placeholder = False
+
+    def _on_feedback_focus_out(self, _event=None):
+        content = self._feedback_textbox.get("1.0", "end").strip()
+        if not content:
+            self._feedback_textbox.delete("1.0", "end")
+            self._feedback_textbox.insert("1.0", self._FEEDBACK_PLACEHOLDER)
+            self._feedback_textbox.configure(text_color=COLORS["muted_light"])
+            self._feedback_has_placeholder = True
+
+    def _set_feedback_status(self, kind, text):
+        label = getattr(self, "_feedback_status_label", None)
+        if label is None:
+            return
+        if not text:
+            label.grid_forget()
+            return
+        if kind == "ok":
+            label.configure(
+                text=text,
+                fg_color=COLORS["green_light"],
+                text_color=COLORS["green"],
+            )
+        else:
+            label.configure(
+                text=text,
+                fg_color=COLORS["red_light"],
+                text_color=COLORS["red"],
+            )
+        label.grid(row=6, column=0, sticky="ew", pady=(0, 8))
+
+    def _render_feedback_selection(self):
+        sel = self._feedback_selection
+        if not sel:
+            self._feedback_sel_frame.grid_forget()
+            self._feedback_select_area_btn.grid(row=0, column=0, sticky="w")
+            return
+        elements = sel.get("elements") or []
+        rect = sel.get("rect") or {}
+        area_name = ", ".join(elements[:2]) if elements else "Bereich"
+        self._feedback_sel_title.configure(
+            text=f"Markierter Bereich ({area_name} · {rect.get('w', 0)}×{rect.get('h', 0)} px)"
+        )
+        excerpt = sel.get("textExcerpt") or ""
+        if len(excerpt) > 120:
+            excerpt = excerpt[:117] + "…"
+        self._feedback_sel_excerpt.configure(
+            text=f"„{excerpt}“" if excerpt else "Visueller Bereich erfasst"
+        )
+        self._feedback_sel_frame.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        self._feedback_select_area_btn.grid_forget()
+
+    def _clear_feedback_selection(self):
+        self._feedback_selection = None
+        self._render_feedback_selection()
+
+    def _close_feedback_modal(self):
+        self._stop_feedback_area_select()
+        dialog = getattr(self, "_feedback_dialog", None)
+        if dialog is not None:
+            try:
+                if dialog.winfo_exists():
+                    dialog.grab_release()
+                    dialog.destroy()
+            except TclError:
+                pass
+        self._feedback_dialog = None
+
+    def _stop_feedback_area_select(self):
+        overlay = getattr(self, "_feedback_overlay", None)
+        if overlay is not None:
+            try:
+                if overlay.winfo_exists():
+                    overlay.destroy()
+            except TclError:
+                pass
+        self._feedback_overlay = None
+
+    def _start_feedback_area_select(self):
+        dialog = getattr(self, "_feedback_dialog", None)
+        if dialog is None or not dialog.winfo_exists():
+            return
+        self._stop_feedback_area_select()
+        dialog.grab_release()
+        dialog.withdraw()
+
+        self.update_idletasks()
+        win_x = self.winfo_rootx()
+        win_y = self.winfo_rooty()
+        win_w = max(200, self.winfo_width())
+        win_h = max(200, self.winfo_height())
+
+        overlay = tk.Toplevel(self)
+        overlay.overrideredirect(True)
+        overlay.geometry(f"{win_w}x{win_h}+{win_x}+{win_y}")
+        overlay.attributes("-topmost", True)
+        try:
+            overlay.attributes("-alpha", 0.28)
+        except TclError:
+            pass
+        self._feedback_overlay = overlay
+
+        canvas = tk.Canvas(
+            overlay,
+            bg="#1b211e",
+            highlightthickness=0,
+            cursor="crosshair",
+        )
+        canvas.pack(fill="both", expand=True)
+        canvas.create_text(
+            win_w // 2,
+            24,
+            text="Ziehe ein Rechteck über den gewünschten Bereich  ·  Esc zum Abbrechen",
+            fill="#ffffff",
+            font=("Segoe UI", 11, "bold"),
+        )
+
+        drag_state = {"start": None, "rect_id": None}
+
+        def cancel_select(_event=None):
+            self._stop_feedback_area_select()
+            if dialog.winfo_exists():
+                dialog.deiconify()
+                dialog.lift()
+                dialog.grab_set()
+                dialog.focus_force()
+
+        def on_press(event):
+            drag_state["start"] = (event.x, event.y)
+            if drag_state["rect_id"] is not None:
+                canvas.delete(drag_state["rect_id"])
+            drag_state["rect_id"] = canvas.create_rectangle(
+                event.x,
+                event.y,
+                event.x,
+                event.y,
+                outline="#3aa070",
+                fill="#3aa070",
+                stipple="gray25",
+                width=2,
+            )
+
+        def on_drag(event):
+            if drag_state["start"] is None or drag_state["rect_id"] is None:
+                return
+            sx, sy = drag_state["start"]
+            canvas.coords(drag_state["rect_id"], sx, sy, event.x, event.y)
+
+        def on_release(event):
+            if drag_state["start"] is None:
+                cancel_select()
+                return
+            sx, sy = drag_state["start"]
+            left = min(sx, event.x)
+            top = min(sy, event.y)
+            width = max(8, abs(event.x - sx))
+            height = max(8, abs(event.y - sy))
+            self._stop_feedback_area_select()
+            self._feedback_selection = self._capture_selection_from_rect(
+                win_x + left, win_y + top, width, height, rel_x=left, rel_y=top
+            )
+            if dialog.winfo_exists():
+                self._render_feedback_selection()
+                dialog.deiconify()
+                dialog.lift()
+                dialog.grab_set()
+                dialog.focus_force()
+
+        canvas.bind("<ButtonPress-1>", on_press)
+        canvas.bind("<B1-Motion>", on_drag)
+        canvas.bind("<ButtonRelease-1>", on_release)
+        canvas.bind("<ButtonPress-3>", cancel_select)
+        overlay.bind("<Escape>", cancel_select)
+        overlay.focus_force()
+
+    def _capture_selection_from_rect(self, abs_left, abs_top, width, height, rel_x=0, rel_y=0):
+        abs_right = abs_left + width
+        abs_bottom = abs_top + height
+        page_label = self.page_labels.get(self.current_page, self.current_page)
+        elements = [page_label] if page_label else []
+        snippets = []
+        seen = set()
+
+        def walk(widget):
+            for child in widget.winfo_children():
+                if child is getattr(self, "_feedback_dialog", None) or child is getattr(
+                    self, "_feedback_overlay", None
+                ):
+                    continue
+                try:
+                    if not child.winfo_ismapped():
+                        continue
+                    cx = child.winfo_rootx()
+                    cy = child.winfo_rooty()
+                    cw = child.winfo_width()
+                    ch = child.winfo_height()
+                except TclError:
+                    continue
+                if cw <= 0 or ch <= 0:
+                    continue
+                intersects = (
+                    cx + cw >= abs_left
+                    and cx <= abs_right
+                    and cy + ch >= abs_top
+                    and cy <= abs_bottom
+                )
+                if intersects:
+                    text = ""
+                    try:
+                        raw = child.cget("text")
+                        if isinstance(raw, str):
+                            text = " ".join(raw.split()).strip()
+                    except (TclError, ValueError, KeyError):
+                        pass
+                    if text and len(text) >= 2 and text not in seen:
+                        # Skip sensitive entry values (only cget("text") on labels/buttons)
+                        seen.add(text)
+                        snippets.append(text)
+                        if len(elements) < 8 and len(text) <= 40:
+                            elements.append(text)
+                walk(child)
+
+        walk(self.content)
+        return {
+            "rect": {
+                "x": int(round(rel_x)),
+                "y": int(round(rel_y)),
+                "w": int(round(width)),
+                "h": int(round(height)),
+            },
+            "elements": elements[:8],
+            "textExcerpt": " · ".join(snippets)[:420],
+        }
+
+    def _submit_feedback_form(self):
+        if self._feedback_submitting:
+            return
+        raw_text = "" if self._feedback_has_placeholder else self._feedback_textbox.get("1.0", "end").strip()
+        if len(raw_text) < 5:
+            self._set_feedback_status("err", "Bitte gib mindestens 5 Zeichen ein.")
+            self._feedback_textbox.focus_set()
+            return
+
+        category = self._feedback_cat_map.get(self._feedback_category_var.get(), "feedback")
+        include_log = bool(self._feedback_include_log_var.get())
+        log_excerpt = read_log_text(data_dir()) if include_log else ""
+        selection = self._feedback_selection
+        meta = {
+            "appVersion": __version__,
+            "view": self.current_page,
+            "syncTarget": self.sync_target,
+            "windowSize": f"{self.winfo_width()}×{self.winfo_height()}",
+        }
+
+        self._feedback_submitting = True
+        self._set_feedback_status("", "")
+        self._feedback_submit_btn.configure(state="disabled", text="Sende…")
+
+        def worker():
+            try:
+                result = submit_feedback(
+                    message=raw_text,
+                    category=category,
+                    selection=selection,
+                    log_excerpt=log_excerpt,
+                    meta=meta,
+                )
+                self.event_queue.put(("feedback_result", result.get("issueNumber"), None))
+            except FeedbackError as exc:
+                self.event_queue.put(("feedback_result", None, str(exc)))
+            except Exception as exc:
+                self.event_queue.put(("feedback_result", None, f"Unerwarteter Fehler: {exc}"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_feedback_result(self, issue_number, error):
+        self._feedback_submitting = False
+        dialog = getattr(self, "_feedback_dialog", None)
+        if dialog is None or not dialog.winfo_exists():
+            return
+        self._feedback_submit_btn.configure(state="normal", text="Absenden")
+        if error:
+            self._set_feedback_status("err", error)
+            return
+        suffix = f" (Issue #{issue_number})" if issue_number else ""
+        self._set_feedback_status("ok", f"Danke! Deine Meldung wurde erfolgreich übermittelt{suffix}.")
+        self._feedback_textbox.delete("1.0", "end")
+        self._feedback_selection = None
+        self._render_feedback_selection()
+        self.after(1200, self._close_feedback_modal)
 
 
 def main():
