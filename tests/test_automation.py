@@ -49,16 +49,26 @@ class RuntimeCommandTests(unittest.TestCase):
 
 
 class SchedulerTimeTests(unittest.TestCase):
-    @patch("studipsync.task_scheduler._run_powershell")
-    def test_parses_enabled_task_and_time(self, run_powershell):
-        run_powershell.return_value.stdout = "true|09:45\n"
+    @patch("studipsync.task_scheduler._run_schtasks")
+    def test_parses_enabled_task_and_time(self, run_schtasks):
+        run_schtasks.return_value.returncode = 0
+        run_schtasks.return_value.stdout = (
+            '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'
+            "<Triggers><CalendarTrigger>"
+            "<StartBoundary>2026-01-01T09:45:00</StartBoundary>"
+            "<Enabled>true</Enabled>"
+            "</CalendarTrigger></Triggers>"
+            "<Settings><Enabled>true</Enabled></Settings>"
+            "</Task>"
+        )
 
         self.assertEqual(daily_task_state(), (True, "09:45"))
         self.assertEqual(daily_task_time(), "09:45")
 
-    @patch("studipsync.task_scheduler._run_powershell")
-    def test_parses_disabled_task(self, run_powershell):
-        run_powershell.return_value.stdout = "false|\n"
+    @patch("studipsync.task_scheduler._run_schtasks")
+    def test_parses_disabled_task(self, run_schtasks):
+        run_schtasks.return_value.returncode = 1
+        run_schtasks.return_value.stdout = ""
 
         self.assertEqual(daily_task_state(), (False, None))
         self.assertIsNone(daily_task_time())

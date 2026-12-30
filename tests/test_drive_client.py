@@ -20,6 +20,11 @@ class FakeFilesResource:
         self.list_parameters.append(parameters)
         return FakeRequest(next(self.responses))
 
+    def create(self, **parameters):
+        self.created = getattr(self, "created", [])
+        self.created.append(parameters)
+        return FakeRequest({"id": f"created-{len(self.created)}"})
+
 
 class FakeDriveService:
     def __init__(self, files_resource):
@@ -62,6 +67,29 @@ class ListCourseFilesTests(unittest.TestCase):
             files_resource.list_parameters[1]["pageToken"],
             "next-page",
         )
+
+    def test_ensure_course_folder_caches_root_subfolders_in_single_list_call(self):
+        files_resource = FakeFilesResource(
+            [
+                {
+                    "files": [
+                        {"id": "f-math", "name": "Mathe I"},
+                        {"id": "f-bio", "name": "Biologie"},
+                    ]
+                }
+            ]
+        )
+        client = DriveClient.__new__(DriveClient)
+        client.root_folder_id = "root-1"
+        client.drive = FakeDriveService(files_resource)
+        client._course_folders_cache = None
+
+        self.assertEqual(client.ensure_course_folder("Mathe I"), "f-math")
+        self.assertEqual(client.ensure_course_folder("Biologie"), "f-bio")
+        self.assertEqual(client.ensure_course_folder("Chemie"), "created-1")
+        self.assertEqual(client.ensure_course_folder("Chemie"), "created-1")
+        self.assertEqual(len(files_resource.list_parameters), 1)
+        self.assertEqual(len(files_resource.created), 1)
 
 
 if __name__ == "__main__":

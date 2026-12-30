@@ -34,17 +34,30 @@ from .config import (
     read_log_text,
     sync_summary_stats,
 )
-from .drive_client import pick_drive_folder
 from .notifications import notify_new_files, notify_update_installing
 from .studip_client import StudIPClient, check_studip_vpn_required
-from .sync import synchronize
 from .task_scheduler import (
     create_daily_task,
     daily_task_is_enabled,
+    daily_task_state,
     daily_task_time,
     delete_daily_task,
 )
 from .updater import check_for_update, download_and_launch_installer
+
+
+def pick_drive_folder(*args, **kwargs):
+    """Lazily import Google OAuth/Drive picker only when needed."""
+    from .drive_client import pick_drive_folder as _pick_drive_folder
+
+    return _pick_drive_folder(*args, **kwargs)
+
+
+def synchronize(*args, **kwargs):
+    """Lazily import sync engine (and Google API client) only when syncing."""
+    from .sync import synchronize as _synchronize
+
+    return _synchronize(*args, **kwargs)
 
 
 APP_NAME = "Stud.IPSync"
@@ -149,10 +162,9 @@ def _lerp_rgb(c0, c1, t):
     )
 
 
-def _remap_ui_icon_dark(image, kind):
-    """Create a smooth dark-mode variant from a light-background PNG icon."""
+def _strip_white_background(image, kind):
+    """Make opaque white outer margins transparent so buttons hover cleanly."""
     src = image.convert("RGBA")
-    dark_bg = (24, 30, 27)  # #181e1b
     raw_pixels = (
         src.get_flattened_data()
         if hasattr(src, "get_flattened_data")
@@ -160,30 +172,77 @@ def _remap_ui_icon_dark(image, kind):
     )
     pixels = []
     for r, g, b, a in raw_pixels:
+        if a == 0:
+            pixels.append((0, 0, 0, 0))
+            continue
+        lum = (r + g + b) / 3.0
         if kind == "nav_active":
-            # Outer white (255,255,255) -> pill (233,241,236) -> green (47,107,79)
+            # Outer white (255) -> transparent; pill (<=242) stays opaque
+            if lum >= 248.0:
+                alpha = round(max(0.0, (255.0 - lum) / 7.0) * a)
+                pixels.append((233, 241, 236, alpha))
+            else:
+                pixels.append((r, g, b, a))
+        elif kind in ("nav_inactive", "folder"):
+            if lum >= 245.0:
+                alpha = round(max(0.0, (255.0 - lum) / 10.0) * a)
+                pixels.append((r, g, b, alpha))
+            else:
+                pixels.append((r, g, b, a))
+        elif kind == "delete":
+            if g >= 245 and r >= 245 and b >= 245:
+                alpha = round(max(0.0, (255.0 - g) / 10.0) * a)
+                pixels.append((r, g, b, alpha))
+            else:
+                pixels.append((r, g, b, a))
+        else:
+            pixels.append((r, g, b, a))
+    out = Image.new("RGBA", src.size)
+    out.putdata(pixels)
+    return out
+
+
+def _remap_ui_icon_dark(image, kind):
+    """Create a smooth dark-mode variant with transparent outer background."""
+    src = image.convert("RGBA")
+    raw_pixels = (
+        src.get_flattened_data()
+        if hasattr(src, "get_flattened_data")
+        else src.getdata()
+    )
+    pixels = []
+    for r, g, b, a in raw_pixels:
+        if a == 0:
+            pixels.append((0, 0, 0, 0))
+            continue
+        if kind == "nav_active":
+            # Outer white (255) -> transparent; pill (237) -> (30,53,42) -> green (72,191,136)
             lum = (r + g + b) / 3.0
             if lum >= 237.0:
-                t = (255.0 - lum) / (255.0 - 237.0)
-                nr, ng, nb = _lerp_rgb(dark_bg, (30, 53, 42), t)
+                t = max(0.0, min(1.0, (255.0 - lum) / (255.0 - 237.0)))
+                nr, ng, nb = (30, 53, 42)
+                na = round(t * a)
             else:
                 t = (237.0 - lum) / (237.0 - 77.7)
                 nr, ng, nb = _lerp_rgb((30, 53, 42), (72, 191, 136), t)
+                na = a
         elif kind == "nav_inactive":
             lum = (r + g + b) / 3.0
-            t = (255.0 - lum) / (255.0 - 106.0)
-            nr, ng, nb = _lerp_rgb(dark_bg, (156, 176, 165), t)
+            t = max(0.0, min(1.0, (255.0 - lum) / (255.0 - 106.0)))
+            nr, ng, nb = (156, 176, 165)
+            na = round(t * a)
         elif kind == "folder":
             lum = (r + g + b) / 3.0
-            t = (255.0 - lum) / (255.0 - 77.7)
-            nr, ng, nb = _lerp_rgb(dark_bg, (62, 168, 118), t)
+            t = max(0.0, min(1.0, (255.0 - lum) / (255.0 - 77.7)))
+            nr, ng, nb = (62, 168, 118)
+            na = round(t * a)
         elif kind == "delete":
-            # White (255,255,255) -> Red (165,42,42); use green channel for crisp ramp
-            t = (255.0 - g) / (255.0 - 42.0)
-            nr, ng, nb = _lerp_rgb(dark_bg, (229, 115, 108), t)
+            t = max(0.0, min(1.0, (255.0 - g) / (255.0 - 42.0)))
+            nr, ng, nb = (229, 115, 108)
+            na = round(t * a)
         else:
-            nr, ng, nb = r, g, b
-        pixels.append((nr, ng, nb, a))
+            nr, ng, nb, na = r, g, b, a
+        pixels.append((nr, ng, nb, na))
     out = Image.new("RGBA", src.size)
     out.putdata(pixels)
     return out
@@ -308,8 +367,10 @@ def save_configuration(
         if source.resolve() != credentials_target.resolve():
             shutil.copy2(source, credentials_target)
 
+    existing = dotenv_values(env_file) if env_file.is_file() else {}
     for key, value in values.items():
-        set_key(str(env_file), key, value, quote_mode="always")
+        if existing.get(key) != value or key not in existing:
+            set_key(str(env_file), key, value, quote_mode="always")
     return directory
 
 
@@ -344,6 +405,9 @@ class StudIPSyncApp(ctk.CTk):
 
     def __init__(self):
         super().__init__()
+        # Keep the window hidden until widgets, state, and centered geometry
+        # are ready so no partial sidebar/layout fragments flash on startup.
+        self.withdraw()
         self.title(APP_NAME)
         self.geometry("880x690")
         self.minsize(800, 630)
@@ -356,11 +420,14 @@ class StudIPSyncApp(ctk.CTk):
 
         self.event_queue = queue.Queue()
         self.is_syncing = False
+        self._schedule_busy = False
+        self._schedule_generation = 0
         self._available_update = None
         self._is_updating = False
         self._password_visible = False
         self.sidebar_expanded = False
         self.current_page = "overview"
+        self._files_dirty = True
 
         self.schedule_enabled = BooleanVar(value=False)
         self.sync_target = "drive"
@@ -394,9 +461,10 @@ class StudIPSyncApp(ctk.CTk):
         self._load_schedule_state()
         self._check_for_updates()
         self._check_studip_vpn_status()
-        self.after_idle(self._center_window)
         self._show_page("overview")
         self._update_theme_toggle_ui()
+        self._center_window()
+        self.deiconify()
         self._event_queue_after_id = self.after(100, self._process_events)
         self._log_poll_after_id = self.after(
             LOG_POLL_INTERVAL_MS, self._poll_external_updates
@@ -490,11 +558,16 @@ class StudIPSyncApp(ctk.CTk):
 
     def _load_image(self, path, size, dark_kind=None):
         with Image.open(path) as image:
-            light_img = image.copy()
-            dark_img = (
-                _remap_ui_icon_dark(light_img, dark_kind)
+            base_img = image.copy()
+            light_img = (
+                _strip_white_background(base_img, dark_kind)
                 if dark_kind
-                else light_img
+                else base_img
+            )
+            dark_img = (
+                _remap_ui_icon_dark(base_img, dark_kind)
+                if dark_kind
+                else base_img
             )
             return ctk.CTkImage(
                 light_image=light_img, dark_image=dark_img, size=size
@@ -651,6 +724,11 @@ class StudIPSyncApp(ctk.CTk):
         self.navigation.grid_propagate(False)
         self.navigation.grid_columnconfigure(0, weight=1)
 
+        self._nav_font_normal = ctk.CTkFont(family="Segoe UI", size=12, weight="normal")
+        self._nav_font_bold = ctk.CTkFont(family="Segoe UI", size=12, weight="bold")
+        self._theme_font_collapsed = ctk.CTkFont(family="Segoe UI", size=16)
+        self._theme_font_expanded = ctk.CTkFont(family="Segoe UI", size=12)
+
         self.page_buttons = {}
         self.nav_rows = {}
         self.nav_indicators = {}
@@ -683,7 +761,7 @@ class StudIPSyncApp(ctk.CTk):
                 fg_color="transparent",
                 hover_color=COLORS["green_light"],
                 text_color=COLORS["muted"],
-                font=ctk.CTkFont(family="Segoe UI", size=13),
+                font=self._nav_font_normal,
                 command=lambda selected_page=page: self._show_page(selected_page),
             )
             button.grid(row=0, column=1, sticky="ew", padx=(9, 12))
@@ -1351,7 +1429,7 @@ class StudIPSyncApp(ctk.CTk):
             text_color=COLORS["muted"],
             font=ctk.CTkFont(family="Segoe UI", size=14),
         )
-        self._render_new_files()
+        self._files_dirty = True
 
     # ------------------------------------------------------------------
     # Navigation & Display Helpers
@@ -1393,7 +1471,7 @@ class StudIPSyncApp(ctk.CTk):
                 text="☀  Hellmodus" if is_dark else "☾  Dunkelmodus",
                 width=180,
                 anchor="w",
-                font=ctk.CTkFont(family="Segoe UI", size=12),
+                font=self._theme_font_expanded,
             )
             self.theme_toggle.grid_configure(padx=16)
         else:
@@ -1401,7 +1479,7 @@ class StudIPSyncApp(ctk.CTk):
                 text="☀" if is_dark else "☾",
                 width=44,
                 anchor="center",
-                font=ctk.CTkFont(family="Segoe UI", size=16),
+                font=self._theme_font_collapsed,
             )
             self.theme_toggle.grid_configure(padx=12)
 
@@ -1564,7 +1642,8 @@ class StudIPSyncApp(ctk.CTk):
         self.current_page = page
         self._update_navigation()
         if page == "files":
-            self._render_new_files()
+            if self._files_dirty:
+                self._render_new_files()
         elif page == "overview":
             self._refresh_dashboard_cards()
         elif page == "account":
@@ -1582,11 +1661,7 @@ class StudIPSyncApp(ctk.CTk):
                 fg_color=COLORS["green_light"] if active and expanded else "transparent",
                 hover_color=COLORS["green_light"],
                 text_color=COLORS["green"] if active else COLORS["ink_soft"],
-                font=ctk.CTkFont(
-                    family="Segoe UI",
-                    size=12,
-                    weight="bold" if active else "normal",
-                ),
+                font=self._nav_font_bold if active else self._nav_font_normal,
             )
             button.grid_configure(padx=(11, 14) if expanded else (9, 12))
             self.nav_indicators[page].configure(
@@ -1619,6 +1694,7 @@ class StudIPSyncApp(ctk.CTk):
         self._update_navigation()
 
     def _render_new_files(self):
+        self._files_dirty = False
         self.files_box.configure(state="normal")
         self.files_box.delete("1.0", "end")
         grouped = new_files_detailed_by_date(data_dir())
@@ -2208,57 +2284,80 @@ class StudIPSyncApp(ctk.CTk):
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_schedule_state(self):
+        self._schedule_busy = True
+        self._schedule_generation += 1
+        generation = self._schedule_generation
         self.schedule_toggle.configure(state="disabled")
+        self.time_entry.configure(state="disabled")
 
         def worker():
             try:
-                enabled = daily_task_is_enabled()
-                schedule_time = daily_task_time() if enabled else None
+                enabled, schedule_time = daily_task_state()
             except (OSError, subprocess.CalledProcessError) as error:
                 details = (
                     getattr(error, "stderr", None)
                     or getattr(error, "stdout", None)
                     or str(error)
                 )
-                self.event_queue.put(("schedule_state_error", details))
+                self.event_queue.put(("schedule_state_error", generation, details))
             else:
-                self.event_queue.put(("schedule_state", enabled, schedule_time))
+                self.event_queue.put(
+                    ("schedule_state", generation, enabled, schedule_time)
+                )
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _show_schedule_state_error(self, details):
+        self._schedule_busy = False
         messagebox.showerror("Automatik", details, parent=self)
         self.schedule_toggle.configure(state="disabled")
+        self.time_entry.configure(state="disabled")
 
     def _set_schedule_state(self, enabled, schedule_time=None):
+        self._schedule_busy = False
+        self._schedule_generation += 1
         self.schedule_enabled.set(enabled)
         self.schedule_toggle.configure(state="normal")
+        self.time_entry.configure(state="normal")
         if schedule_time:
             self.time_entry.set(schedule_time)
             self._scheduled_time = schedule_time
         self._update_schedule_button_appearance()
         self._refresh_dashboard_cards()
 
+    def _set_schedule_busy_ui(self, status_text="Speichere …"):
+        self._schedule_busy = True
+        self._schedule_generation += 1
+        self.schedule_toggle.configure(state="disabled")
+        self.time_entry.configure(state="disabled")
+        self.schedule_status_label.configure(
+            text=status_text, text_color=COLORS["muted"]
+        )
+        return self._schedule_generation
+
     def _on_schedule_time_selected(self, _value):
         self._on_schedule_time_changed()
 
     def _on_schedule_time_changed(self, _event=None):
-        if not self.schedule_enabled.get():
+        if self._schedule_busy or not self.schedule_enabled.get():
             return
         new_time = self.time_entry.get().strip()
         if not new_time or new_time == self._scheduled_time:
             return
-        if not self._enable_schedule(show_confirmation=False):
-            self.time_entry.set(self._scheduled_time)
+        self._enable_schedule(show_confirmation=False, revert_time_on_error=True)
 
     def _toggle_schedule(self):
+        if self._schedule_busy:
+            return
         target_enabled = not bool(self.schedule_enabled.get())
-        succeeded = (
-            self._enable_schedule() if target_enabled else self._disable_schedule()
-        )
-        self._set_schedule_state(target_enabled if succeeded else not target_enabled)
+        if target_enabled:
+            self._enable_schedule(show_confirmation=True)
+        else:
+            self._disable_schedule()
 
-    def _enable_schedule(self, show_confirmation=True):
+    def _enable_schedule(self, show_confirmation=True, revert_time_on_error=False):
+        if self._schedule_busy:
+            return False
         if not self.username or not self.password:
             self._show_initial_setup()
             return False
@@ -2271,43 +2370,112 @@ class StudIPSyncApp(ctk.CTk):
             return False
         schedule_time = self.time_entry.get().strip()
         executable, script = runtime_command()
-        try:
-            create_daily_task(schedule_time, executable, script)
-        except (OSError, ValueError, subprocess.CalledProcessError) as error:
-            details = (
-                getattr(error, "stderr", None)
-                or getattr(error, "stdout", None)
-                or str(error)
-            )
-            messagebox.showerror("Automatik", details, parent=self)
-            return False
-        self._scheduled_time = schedule_time
-        self._append_log(f"Tägliche Synchronisierung für {schedule_time} eingerichtet.")
-        self._refresh_dashboard_cards()
-        if show_confirmation:
-            messagebox.showinfo(
-                "Automatik aktiviert",
-                "Die tägliche Aufgabe wurde eingerichtet. Sie läuft im Hintergrund ohne Terminal, "
-                "solange du in Windows angemeldet bist. Aus dem Energiesparmodus kann Windows ihn wecken.",
-                parent=self,
-            )
+        generation = self._set_schedule_busy_ui("Aktiviere …")
+
+        def worker():
+            try:
+                create_daily_task(schedule_time, executable, script)
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                details = (
+                    getattr(error, "stderr", None)
+                    or getattr(error, "stdout", None)
+                    or str(error)
+                )
+                self.event_queue.put(
+                    (
+                        "schedule_update_done",
+                        generation,
+                        True,
+                        schedule_time,
+                        show_confirmation,
+                        revert_time_on_error,
+                        details,
+                    )
+                )
+            else:
+                self.event_queue.put(
+                    (
+                        "schedule_update_done",
+                        generation,
+                        True,
+                        schedule_time,
+                        show_confirmation,
+                        revert_time_on_error,
+                        None,
+                    )
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
         return True
 
     def _disable_schedule(self):
-        try:
-            delete_daily_task()
-        except (OSError, subprocess.CalledProcessError) as error:
-            details = (
-                getattr(error, "stderr", None)
-                or getattr(error, "stdout", None)
-                or str(error)
+        if self._schedule_busy:
+            return False
+        generation = self._set_schedule_busy_ui("Deaktiviere …")
+
+        def worker():
+            try:
+                delete_daily_task()
+            except (OSError, subprocess.CalledProcessError) as error:
+                details = (
+                    getattr(error, "stderr", None)
+                    or getattr(error, "stdout", None)
+                    or str(error)
+                )
+                if (
+                    "cannot find" not in details.lower()
+                    and "nicht finden" not in details.lower()
+                ):
+                    self.event_queue.put(
+                        (
+                            "schedule_update_done",
+                            generation,
+                            False,
+                            None,
+                            False,
+                            False,
+                            details,
+                        )
+                    )
+                    return
+            self.event_queue.put(
+                ("schedule_update_done", generation, False, None, False, False, None)
             )
-            if "cannot find" not in details.lower() and "nicht finden" not in details.lower():
-                messagebox.showerror("Automatik", details, parent=self)
-                return False
-        self._append_log("Tägliche Synchronisierung wurde deaktiviert.")
-        self._refresh_dashboard_cards()
+
+        threading.Thread(target=worker, daemon=True).start()
         return True
+
+    def _on_schedule_update_done(
+        self,
+        target_enabled,
+        schedule_time,
+        show_confirmation,
+        revert_time_on_error,
+        error_details,
+    ):
+        if error_details:
+            if revert_time_on_error:
+                self.time_entry.set(self._scheduled_time)
+            self._set_schedule_state(bool(self.schedule_enabled.get()))
+            messagebox.showerror("Automatik", error_details, parent=self)
+            return
+
+        if target_enabled:
+            self._scheduled_time = schedule_time
+            self._set_schedule_state(True, schedule_time)
+            self._append_log(
+                f"Tägliche Synchronisierung für {schedule_time} eingerichtet."
+            )
+            if show_confirmation:
+                messagebox.showinfo(
+                    "Automatik aktiviert",
+                    "Die tägliche Aufgabe wurde eingerichtet. Sie läuft im Hintergrund ohne Terminal, "
+                    "solange du in Windows angemeldet bist. Aus dem Energiesparmodus kann Windows ihn wecken.",
+                    parent=self,
+                )
+        else:
+            self._set_schedule_state(False)
+            self._append_log("Tägliche Synchronisierung wurde deaktiviert.")
 
     def _load_log_from_disk(self):
         directory = data_dir()
@@ -2328,11 +2496,17 @@ class StudIPSyncApp(ctk.CTk):
             state_sig = _file_signature(directory / "sync_state.json")
             if log_sig != self._last_log_signature:
                 self._load_log_from_disk()
-                self._render_new_files()
+                if self.current_page == "files":
+                    self._render_new_files()
+                else:
+                    self._files_dirty = True
                 self._refresh_dashboard_cards()
             elif state_sig != self._last_state_signature:
                 self._last_state_signature = state_sig
-                self._render_new_files()
+                if self.current_page == "files":
+                    self._render_new_files()
+                else:
+                    self._files_dirty = True
                 self._refresh_dashboard_cards()
         self._log_poll_after_id = self.after(
             LOG_POLL_INTERVAL_MS, self._poll_external_updates
@@ -2461,7 +2635,10 @@ class StudIPSyncApp(ctk.CTk):
                     elif "MLU-VPN" in (message or ""):
                         self._set_vpn_banner_visible(True)
                     self._load_log_from_disk()
-                    self._render_new_files()
+                    if self.current_page == "files":
+                        self._render_new_files()
+                    else:
+                        self._files_dirty = True
                     self._refresh_dashboard_cards()
                     if not success:
                         messagebox.showerror(
@@ -2510,10 +2687,31 @@ class StudIPSyncApp(ctk.CTk):
                         parent=self,
                     )
                 elif isinstance(event, tuple) and event[0] == "schedule_state":
-                    schedule_time = event[2] if len(event) > 2 else None
-                    self._set_schedule_state(event[1], schedule_time)
+                    _, generation, enabled, schedule_time = event
+                    if generation == self._schedule_generation:
+                        self._set_schedule_state(enabled, schedule_time)
                 elif isinstance(event, tuple) and event[0] == "schedule_state_error":
-                    self._show_schedule_state_error(event[1])
+                    _, generation, details = event
+                    if generation == self._schedule_generation:
+                        self._show_schedule_state_error(details)
+                elif isinstance(event, tuple) and event[0] == "schedule_update_done":
+                    (
+                        _,
+                        generation,
+                        target_enabled,
+                        schedule_time,
+                        show_confirmation,
+                        revert_time_on_error,
+                        error_details,
+                    ) = event
+                    if generation == self._schedule_generation:
+                        self._on_schedule_update_done(
+                            target_enabled,
+                            schedule_time,
+                            show_confirmation,
+                            revert_time_on_error,
+                            error_details,
+                        )
                 elif isinstance(event, tuple) and event[0] == "studip_check_result":
                     _, generation, username, password, error = event
                     self._on_studip_check_result(generation, username, password, error)

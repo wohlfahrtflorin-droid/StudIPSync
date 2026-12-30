@@ -26,7 +26,7 @@ class StudIPAutoLoginTests(unittest.TestCase):
                 "studipsync.app.bundled_credentials_path",
                 return_value=self.credentials,
             ),
-            patch("studipsync.app.daily_task_is_enabled", return_value=False),
+            patch("studipsync.app.daily_task_state", return_value=(False, None)),
             patch("studipsync.app.check_for_update", return_value=None),
             patch("studipsync.app.check_studip_vpn_required", return_value=False),
             patch.object(app_module, "STUDIP_AUTO_CHECK_DELAY_MS", 30),
@@ -164,6 +164,32 @@ class StudIPAutoLoginTests(unittest.TestCase):
         self.assertEqual(self.app.time_entry.get(), "09:00")
         self.app._set_schedule_state(False)
         self.assertEqual(self.app.schedule_toggle.cget("fg_color"), COLORS["red"])
+
+    def test_toggle_schedule_runs_asynchronously_without_blocking(self):
+        self.app._set_schedule_state(False)
+        self.app.username = "alice"
+        self.app.password = "secret"
+        self.app.folder_id = "folder-1"
+        self.app.folder_name = "Uni"
+
+        with (
+            patch("studipsync.app.create_daily_task") as mock_create,
+            patch("studipsync.app.delete_daily_task") as mock_delete,
+            patch("studipsync.app.messagebox.showinfo"),
+        ):
+            self.app._toggle_schedule()
+            done = self._pump_until(
+                lambda: bool(self.app.schedule_enabled.get()) and not self.app._schedule_busy
+            )
+            self.assertTrue(done)
+            mock_create.assert_called_once()
+
+            self.app._toggle_schedule()
+            done = self._pump_until(
+                lambda: not bool(self.app.schedule_enabled.get()) and not self.app._schedule_busy
+            )
+            self.assertTrue(done)
+            mock_delete.assert_called_once()
 
     def test_opening_account_page_auto_checks_saved_credentials(self):
         (self.data_dir / ".env").write_text(
