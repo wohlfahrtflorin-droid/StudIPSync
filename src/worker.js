@@ -1,0 +1,248 @@
+// Cloudflare Worker: Static Assets + /api/feedback -> GitHub Issues
+
+const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+const RATE_MAX_REQUESTS = 5;
+const rateBuckets = new Map();
+
+const CATEGORY_META = {
+  feedback: { tag: 'Feedback', label: 'feedback', heading: 'Feedback' },
+  bug: { tag: 'Bug', label: 'bug', heading: 'Technischer Bug' },
+  idea: { tag: 'Wunsch', label: 'feedback', heading: 'Kritik / Wunsch' },
+};
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function isAllowedOrigin(origin) {
+  return (
+    !origin ||
+    /^https:\/\/studipsync\.gartensklave\.de$/i.test(origin) ||
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+    /\.workers\.dev$/i.test(origin)
+  );
+}
+
+function checkRateLimit(ip) {
+  const now = Date.now();
+  const key = ip || 'unknown';
+  const prev = (rateBuckets.get(key) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (prev.length >= RATE_MAX_REQUESTS) {
+    rateBuckets.set(key, prev);
+    return false;
+  }
+  prev.push(now);
+  rateBuckets.set(key, prev);
+  if (rateBuckets.size > 500) {
+    for (const [k, list] of rateBuckets.entries()) {
+      const kept = list.filter((ts) => now - ts < RATE_WINDOW_MS);
+      if (kept.length === 0) rateBuckets.delete(k);
+      else rateBuckets.set(k, kept);
+    }
+  }
+  return true;
+}
+
+function cleanText(val, maxLen) {
+  if (typeof val !== 'string') return '';
+  return val.replace(/\r\n/g, '\n').trim().slice(0, maxLen);
+}
+
+function buildIssuePayload(payload) {
+  const catKey = CATEGORY_META[payload.category] ? payload.category : 'feedback';
+  const cat = CATEGORY_META[catKey];
+  const message = cleanText(payload.message, 2500);
+  const sel = payload.selection && typeof payload.selection === 'object' ? payload.selection : null;
+  const logExcerpt = cleanText(payload.logExcerpt, 4000);
+  const meta = payload.meta && typeof payload.meta === 'object' ? payload.meta : {};
+
+  const firstLine = message.split('\n')[0].replace(/\s+/g, ' ').trim();
+  const shortSummary = firstLine.length > 64 ? `${firstLine.slice(0, 61)}…` : firstLine;
+  const title = `[${cat.tag}] ${shortSummary}`;
+
+  const lines = [
+    `### ${cat.heading}`,
+    '',
+    message,
+    '',
+  ];
+
+  if (sel) {
+    lines.push('---', '### Markierter Bereich', '');
+    if (Array.isArray(sel.elements) && sel.elements.length > 0) {
+      const cleanEls = sel.elements
+        .slice(0, 8)
+        .map((e) => `\`${cleanText(String(e), 60)}\``)
+        .join(', ');
+      lines.push(`- **UI-Elemente:** ${cleanEls}`);
+    }
+    if (sel.rect && typeof sel.rect === 'object') {
+      const { x = 0, y = 0, w = 0, h = 0 } = sel.rect;
+      lines.push(
+        `- **Auswahl-Box:** \`${Math.round(Number(w) || 0)}×${Math.round(Number(h) || 0)} px\` bei \`(${Math.round(Number(x) || 0)}, ${Math.round(Number(y) || 0)})\``
+      );
+    }
+    if (sel.textExcerpt) {
+      lines.push(`- **Markierter Text:** > ${cleanText(sel.textExcerpt, 420).replace(/\n/g, ' ')}`);
+    }
+    lines.push('');
+  }
+
+  if (logExcerpt) {
+    lines.push(
+      '<details><summary>Sync-Log (Auszug)</summary>',
+      '',
+      '```text',
+      logExcerpt,
+      '```',
+      '',
+      '</details>',
+      ''
+    );
+  }
+
+  const techParts = [];
+  if (meta.appVersion) techParts.push(`Version: \`${cleanText(String(meta.appVersion), 24)}\``);
+  if (meta.view) techParts.push(`Ansicht: \`${cleanText(String(meta.view), 32)}\``);
+  if (meta.syncTarget) techParts.push(`Ziel: \`${cleanText(String(meta.syncTarget), 32)}\``);
+  if (meta.windowSize) techParts.push(`Fenster: \`${cleanText(String(meta.windowSize), 32)}\``);
+  if (meta.platform) techParts.push(`System: \`${cleanText(String(meta.platform), 120)}\``);
+
+  if (techParts.length > 0) {
+    lines.push(
+      '<details><summary>Technische Details</summary>',
+      '',
+      ...techParts.map((p) => `- ${p}`),
+      '',
+      '</details>'
+    );
+  }
+
+  return {
+    title,
+    body: lines.join('\n'),
+    labels: [cat.label],
+  };
+}
+
+async function createGitHubIssue(env, issue) {
+  const repo = env.GITHUB_REPO || 'wohlfahrtflorin-droid/StudIPSync';
+  const url = `https://api.github.com/repos/${repo}/issues`;
+  const headers = {
+    Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+    Accept: 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+    'User-Agent': 'studipsync-feedback',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
+  let res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(issue),
+  });
+
+  // Fallback without labels in case token lacks label creation permission
+  if (res.status === 422 && Array.isArray(issue.labels) && issue.labels.length > 0) {
+    res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title: issue.title, body: issue.body }),
+    });
+  }
+
+  return res;
+}
+
+async function handleFeedback(request, env) {
+  if (request.method !== 'POST') {
+    return jsonResponse({ ok: false, error: 'Nur POST erlaubt.' }, 405);
+  }
+
+  if (!isAllowedOrigin(request.headers.get('Origin') || '')) {
+    return jsonResponse({ ok: false, error: 'Ungültige Anfragequelle.' }, 403);
+  }
+
+  const contentLen = Number(request.headers.get('Content-Length') || 0);
+  if (contentLen > 16384) {
+    return jsonResponse({ ok: false, error: 'Nachricht ist zu lang.' }, 413);
+  }
+
+  let payload;
+  try {
+    payload = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: 'Ungültiges JSON-Format.' }, 400);
+  }
+
+  if (!payload || typeof payload !== 'object') {
+    return jsonResponse({ ok: false, error: 'Ungültige Eingabe.' }, 400);
+  }
+
+  // Honeypot spam trap
+  if (typeof payload.website === 'string' && payload.website.trim().length > 0) {
+    console.log(JSON.stringify({ event: 'feedback_honeypot_dropped' }));
+    return jsonResponse({ ok: true });
+  }
+
+  const ip = request.headers.get('CF-Connecting-IP') || '';
+  if (!checkRateLimit(ip)) {
+    console.log(JSON.stringify({ event: 'feedback_rate_limited' }));
+    return jsonResponse(
+      { ok: false, error: 'Zu viele Meldungen in kurzer Zeit. Bitte in ein paar Minuten erneut versuchen.' },
+      429
+    );
+  }
+
+  const message = cleanText(payload.message, 2500);
+  if (message.length < 5) {
+    return jsonResponse({ ok: false, error: 'Bitte gib mindestens 5 Zeichen als Beschreibung ein.' }, 400);
+  }
+
+  if (!env.GITHUB_TOKEN) {
+    console.error(JSON.stringify({ event: 'feedback_missing_token' }));
+    return jsonResponse(
+      { ok: false, error: 'Feedback-Weiterleitung ist serverseitig noch nicht aktiviert (GITHUB_TOKEN fehlt).' },
+      503
+    );
+  }
+
+  const issue = buildIssuePayload(payload);
+  try {
+    const ghRes = await createGitHubIssue(env, issue);
+    if (!ghRes.ok) {
+      const errText = await ghRes.text();
+      console.error(
+        JSON.stringify({ event: 'feedback_github_error', status: ghRes.status, detail: errText.slice(0, 300) })
+      );
+      return jsonResponse(
+        { ok: false, error: 'Meldung konnte gerade nicht übermittelt werden. Bitte später erneut versuchen.' },
+        502
+      );
+    }
+    const created = await ghRes.json();
+    console.log(
+      JSON.stringify({ event: 'feedback_created', issueNumber: created.number, category: payload.category })
+    );
+    return jsonResponse({ ok: true, issueNumber: created.number || null });
+  } catch (err) {
+    console.error(JSON.stringify({ event: 'feedback_exception', message: String(err?.message || err) }));
+    return jsonResponse({ ok: false, error: 'Netzwerkfehler beim Übermitteln. Bitte erneut versuchen.' }, 502);
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === '/api/feedback') {
+      return handleFeedback(request, env);
+    }
+    return env.ASSETS.fetch(request);
+  },
+};
